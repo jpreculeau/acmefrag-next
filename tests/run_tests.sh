@@ -191,6 +191,8 @@ rm -rf "$MONITOR_DIR"; MONITOR_DIR=""
 SMART_BAD_SECTOR_THRESHOLD=50 SMART_BAD_SECTOR_DRIFT_THRESHOLD=5 DISK_TEMP_THRESHOLD_C=60 SYSTEM_TEMP_THRESHOLD_C=85
 check "surveillance : valeurs saines -> aucune alerte" eq "$(_monitor_alerts 10 10 40 50)" ""
 check "surveillance : secteurs au seuil -> alerte" eq "$(_monitor_alerts 50 48 40 50)" "BAD_SECTORS:50"
+check "surveillance : seuil 0 = critère désactivé (secteurs > 0, aucune alerte)" eq "$(SMART_BAD_SECTOR_THRESHOLD=0 _monitor_alerts 10 10 40 50)" ""
+check "surveillance : seuil 0 : la dérive alerte toujours" eq "$(SMART_BAD_SECTOR_THRESHOLD=0 _monitor_alerts 15 10 40 50)" "BAD_DRIFT:+5"
 check "surveillance : dérive au seuil -> alerte" eq "$(_monitor_alerts 15 10 40 50)" "BAD_DRIFT:+5"
 check "surveillance : température disque au seuil -> alerte" eq "$(_monitor_alerts 10 10 60 50)" "DISK_TEMP:60C"
 check "surveillance : température système au seuil -> alerte" eq "$(_monitor_alerts 10 10 40 85)" "SYS_TEMP:85C"

@@ -32,7 +32,8 @@ bilan JSON pour les scripts.
   peut modifier (code de sortie 8).
 - Les fichiers de configuration sont des lignes `CLE=valeur` : ils ne sont jamais
   exécutés.
-- Toute commande externe qui peut se bloquer est lancée sous un délai.
+- Les commandes externes les plus susceptibles de se bloquer (`smartctl`, `xfs_db`,
+  `e2freefrag`, `findmnt`, `lsblk`) sont lancées sous un délai.
 
 ## Démarrage rapide
 

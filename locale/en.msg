@@ -73,7 +73,7 @@ where_env=environment variable %s
 warn_cfg_bad_line=%s:%s: line ignored (expected KEY=value)
 warn_cfg_unknown_key=%s:%s: unknown key ignored: %s
 err_cfg_missing=Configuration file not found or unreadable: %s
-warn_cfg_user_untrusted=%s ignored: it belongs to an account other than root (or is a link, or can be modified by another account)
+warn_cfg_user_untrusted=%s ignored: it is not trusted (owner other than root, or than the sudo user who owns AcmeFrag; or a link; or modifiable by another account)
 warn_cfg_localconf=%s is no longer read: move its settings (KEY=value lines) to %s
 err_cfg_uint=%s must be a non-negative integer (value: '%s')
 err_cfg_min=%s must be >= %s

@@ -137,7 +137,7 @@ la cible est sur le système de fichiers racine (bind mount compris), le systèm
 fichiers n'est ni XFS ni EXT4, le montage est en lecture seule, le disque est un
 SSD ou de type indéterminé (sauf `--force-ssd`), une autre instance tourne (code
 `4`), ou le disque est en mauvaise santé : bilan SMART autre que PASSED (ou déjà
-enregistré par `--health`), secteurs en attente, réalloués au-delà de
+enregistré par `--health`), secteurs en attente, réalloués atteignant
 `SMART_BAD_SECTOR_THRESHOLD`, ou en hausse sur `SMART_GUARD_DAYS` jours
 d'historique (sauf `--force-health` ; simple avertissement en `--dry-run`). En
 root, il refuse aussi le code, la configuration, le dossier d'état et celui des
@@ -205,25 +205,30 @@ interactif (`--interactive` est refusé, code `2`). Détails : [json.fr.md](json
 7. Défragmentation globale `xfs_fsr` (XFS, durée bornée)
 d. Basculer le dry-run · q. Quitter
 
-### Exemple de sortie
+### Exemple (abrégé)
 
-La console par défaut reste sobre : une ligne par étape avec sa durée, les
-avertissements, les erreurs (quoi, pourquoi, quoi faire) et un verdict final qui
-donne le chemin du journal. Le texte exact suit la langue ; la forme est :
-
-```
-✓ Vérifications de sécurité (1 s)
-✓ Analyse : 42 fichier(s) fragmenté(s) sur 1870 analysé(s) (31 s)
-✓ Défragmentation (4 min 12 s)
-Terminé : 8 défragmenté(s), 1 sans gain, 1 ignoré(s), 0 échec(s). Journal : /home/user/.local/state/acmefrag/acmefrag.log
-```
-
-Avec `-v`, une ligne par fichier s'ajoute, par exemple :
+Capturé lors d'un passage du banc de tests, avec des outils bouchonnés (d'où
+les tailles et durées minuscules), raccourci et avec des chemins abrégés. La
+console par défaut reste sobre : un bandeau, une ligne par étape avec sa durée,
+les avertissements, les erreurs (quoi, pourquoi, quoi faire) et un verdict final
+qui donne le chemin du journal :
 
 ```
-exemple-01.bin : 47 → 1 extents (-46)
-exemple-02.bin : Aucun gain possible (3 extents)
-exemple-03.bin : Modifié il y a 12 min (écriture en cours ?)
+AcmeFrag v5.0.0 — auto — /srv/data
+✓ Vérifications de sécurité (0s)
+✓ Analyse : 50 fichier(s) fragmenté(s) sur 50 analysé(s) (1s)
+Fichiers éligibles : 50 / 50 (seuil 4096 Mo/extent)
+✓ Défragmentation : 8 défragmenté(s) (8s)
+✓ Terminé : 8 défragmenté(s), 0 sans gain, 0 ignoré(s), 0 échec(s). Journal : /home/user/.local/state/acmefrag/acmefrag.log
+```
+
+Avec `-v`, le bandeau est suivi de détails et chaque fichier a sa ligne
+(`[heure] (taille) nom : résultat`) ; les premières lignes d'un passage :
+
+```
+[13:42:43] (    1B) exemple-01.bin                                : 5 → 1 extents (-4)
+[13:42:44] (    1B) exemple-02.bin                                : 5 → 1 extents (-4)
+[13:42:45] (    1B) exemple-03.bin                                : 5 → 1 extents (-4)
 ```
 
 ## Santé du disque (`--health`)
@@ -232,7 +237,7 @@ exemple-03.bin : Modifié il y a 12 min (écriture en cours ?)
 acmefrag /srv/data --health
 ```
 
-Une sonde `smartctl -n standby -i` (boîtier externe, passerelle SATA : repli
+Une sonde `smartctl -n standby -i` (passerelle SATA : repli
 automatique sur `-d sat`) puis une lecture `smartctl -n standby -H -i -A -l error` :
 **aucun auto-test**, et un disque en veille n'est pas réveillé (mesure reportée).
 Chaque mesure est ajoutée à `<état>/health/<numéro de série>.tsv` (bilan, attributs
@@ -293,7 +298,7 @@ Les défauts sont la table de [`config.sh`](../config.sh) : **ne le modifiez pas
 
 1. `/etc/acmefrag/acmefrag.conf` (système) ;
 2. `${XDG_CONFIG_HOME:-~/.config}/acmefrag/acmefrag.conf` (utilisateur ; sous
-   `sudo`, celui de `SUDO_USER`).
+   `sudo`, `~/.config/acmefrag/acmefrag.conf` du dossier personnel de `SUDO_USER`).
 
 [`acmefrag.conf.example`](../acmefrag.conf.example) liste chaque clé, en
 commentaire, avec son défaut et son effet en une ligne.
@@ -314,10 +319,11 @@ valeur. Une liste s'écrit sur une ligne, séparée par des espaces (pas d'espac
 un élément). Une clé inconnue ou une ligne mal formée donne un avertissement avec le
 fichier et le numéro de ligne ; en cas de doublon, la dernière occurrence l'emporte.
 `#` n'introduit un commentaire qu'en début de ligne : après une valeur, il en fait
-partie. Booléens : `true|false|yes|no|1|0`. En root (sous `sudo`), un fichier
-utilisateur appartenant à un autre compte que root est ignoré avec un avertissement :
-seul `/etc/acmefrag/acmefrag.conf` compte alors (le contrôle de confiance reste
-bloquant, code 8, pour `/etc` et pour `--config`).
+partie. Booléens : `true|false|yes|no|1|0`. En root (sous `sudo`), le fichier
+utilisateur n'est lu que s'il passe le contrôle de confiance (voir
+[Sécurité](#sécurité)) : propriétaire root, ou l'utilisateur sudo quand AcmeFrag
+lui appartient, et non modifiable par un autre compte. Sinon il est ignoré avec un
+avertissement (le contrôle reste bloquant, code 8, pour `/etc` et pour `--config`).
 
 **Priorité**, de la plus faible à la plus forte : défauts <
 `/etc/acmefrag/acmefrag.conf` < fichier utilisateur < variables d'environnement
@@ -349,15 +355,15 @@ bash pour le contrôle de la 4.4 minimale.
 | `QOS_NICE` | `19` | Gentillesse CPU (19 = priorité minimale) |
 | `QOS_IO_CLASS` | `3` | Classe d'E/S : 3 = idle, 2 = best-effort, 1 = temps réel |
 | `MONITOR_ENABLE` | `true` | Surveillance temps réel SMART et températures |
-| `MONITOR_INTERVAL_SEC` | `30` | Secondes entre deux relevés (1 ou plus ; un relevé SMART coûte une requête au boîtier externe) |
-| `SMART_BAD_SECTOR_THRESHOLD` | `50` | Secteurs réalloués (SMART 5) : au-delà, la surveillance arrête le passage et la défragmentation est refusée (`0` = critère désactivé) |
+| `MONITOR_INTERVAL_SEC` | `30` | Secondes entre deux relevés (1 ou plus ; un relevé SMART coûte une requête au disque ou à son boîtier) |
+| `SMART_BAD_SECTOR_THRESHOLD` | `50` | Secteurs réalloués (SMART 5) : dès qu'il est atteint (`>=`), la surveillance arrête le passage et la défragmentation est refusée (`0` = critère désactivé) |
 | `SMART_BAD_SECTOR_DRIFT_THRESHOLD` | `5` | Hausse des secteurs réalloués pendant un passage qui l'arrête |
 | `DISK_TEMP_THRESHOLD_C` | `60` | Température du disque qui arrête le passage (°C) |
 | `SYSTEM_TEMP_THRESHOLD_C` | `85` | Température du système qui arrête le passage (°C) |
 | `AUTO_STOP_ON_ALERT` | `true` | Arrêt automatique de l'outil en cours sur alerte |
 | `SMART_TEMP_ALERT_C` | `55` | `--health` : alerte si la température du disque dépasse strictement ce seuil (°C) |
 | `SMART_GUARD_DAYS` | `30` | Garde-fou (1 à 3650) : période sur laquelle une hausse des secteurs réalloués bloque la défragmentation |
-| `TIMEOUT_SMART` | `20` | Délai de `smartctl` (secondes, entier de 1 à 3600 : `0` ou au-delà est refusé, code 2). Dépassé : `--health` sort en code `13` (JSON `"health":"unavailable"`), la surveillance saute le relevé et continue, le garde-fou avertit et poursuit |
+| `TIMEOUT_SMART` | `20` | Délai de `smartctl` (secondes, entier de 1 à 3600 : `0` ou plus de 3600 est refusé, code 2). Dépassé : `--health` sort en code `13` (JSON `"health":"unavailable"`), la surveillance saute le relevé et continue, le garde-fou avertit et poursuit |
 | `TIMEOUT_XFS_DB` | `60` | Délai de `xfs_db` (analyse des zones libres). Dépassé : avertissement, espace libre « indisponible » |
 | `TIMEOUT_E2FREEFRAG` | `60` | Délai de `e2freefrag` (analyse des zones libres). Même effet |
 | `TIMEOUT_FINDMNT` | `10` | Délai de `findmnt` et `lsblk`. Dépassé pendant les vérifications de sécurité : refus (code `10`), la décision ne pouvant pas être prise. `xfs_fsr` et `e4defrag` n'ont pas de délai ici (longs par nature, déjà surveillés) |
@@ -369,7 +375,7 @@ que sur la ligne de commande : aucun fichier ni variable ne les règle.
 
 | Quoi | Où |
 |---|---|
-| Dossier d'état `<état>` | `${XDG_STATE_HOME:-~/.local/state}/acmefrag` de l'utilisateur appelant (celui de `SUDO_USER` sous sudo) ; `/var/log/acmefrag` (`/var/lib/acmefrag` si `/var/log` n'est pas sûr) pour root sans `SUDO_USER` |
+| Dossier d'état `<état>` | `${XDG_STATE_HOME:-~/.local/state}/acmefrag` de l'utilisateur appelant (sous sudo : `~/.local/state/acmefrag` du dossier personnel de `SUDO_USER`) ; `/var/log/acmefrag` (`/var/lib/acmefrag` si `/var/log` n'est pas sûr) pour root sans `SUDO_USER` |
 | Journal | `<état>/acmefrag.log` |
 | Rapports CSV | `REPORT_DIR`, par défaut `<état>/reports/` |
 | Historique santé | `<état>/health/<numéro de série>.tsv` (dérivé, non réglable) |
@@ -419,11 +425,12 @@ L'en-tête est en français dans les deux langues (contrat machine). Une ligne p
 le premier nom rencontré. L'espace des fichiers fragmentés est donc compté une fois
 par fichier, pas par nom. Le scan journalise chaque nom ignoré (`<nom> : déjà traité
 via <premier nom>`, visible avec `-v`) et résume (« multi-noms » : fichiers ayant
-plusieurs noms sur le disque, pas forcément tous dans la cible) :
+plusieurs noms sur le disque, pas forcément tous dans la cible). Avec `-v`, la
+ligne de résumé précède la ligne d'étape :
 
 ```
-✓ Analyse : 42 fichier(s) fragmenté(s) sur 1870 analysé(s) (31s)
 Fichiers multi-noms : 12 (38.5G partagés) · liens ignorés : 15
+✓ Analyse : 42 fichier(s) fragmenté(s) sur 1870 analysé(s) (31s)
 ```
 
 ## Codes de sortie

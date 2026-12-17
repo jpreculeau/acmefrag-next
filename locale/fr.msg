@@ -70,7 +70,7 @@ where_env=variable %s
 warn_cfg_bad_line=%s:%s : ligne ignorée (attendu CLE=valeur)
 warn_cfg_unknown_key=%s:%s : clé inconnue ignorée : %s
 err_cfg_missing=Fichier de configuration introuvable ou illisible : %s
-warn_cfg_user_untrusted=%s ignoré : il appartient à un autre compte que root (ou est un lien, ou modifiable par un autre compte)
+warn_cfg_user_untrusted=%s ignoré : il n'est pas de confiance (propriétaire autre que root, ou que l'utilisateur sudo propriétaire d'AcmeFrag ; ou lien ; ou modifiable par un autre compte)
 warn_cfg_localconf=%s n'est plus lu : déplacez ses réglages (lignes CLE=valeur) dans %s
 err_cfg_uint=%s doit être un entier positif (valeur : '%s')
 err_cfg_min=%s doit être >= %s

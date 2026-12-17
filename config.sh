@@ -91,7 +91,7 @@ config_set_defaults() {
 
     # --- Surveillance temps réel (SMART + températures) ----------------------------
     MONITOR_ENABLE=true
-    MONITOR_INTERVAL_SEC=30        # un relevé SMART coûte une requête au boîtier externe (passerelle SATA)
+    MONITOR_INTERVAL_SEC=30        # un relevé SMART coûte une requête au disque ou à son boîtier
     # Secteurs réalloués (attribut SMART 5) — repères :
     #   0-5 excellent | 6-20 usure normale | 21-50 surveiller | 51-100 critique | >100 danger
     #   Strict : 20 / 3   — Usage courant : 50 / 5   — Fin de vie : 100 / 10

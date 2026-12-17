@@ -40,7 +40,7 @@ _monitor_alerts() {
     local bad="$1" initial="$2" temp="$3" sys="$4" drift alerts=""
     if is_uint "$bad" && is_uint "$initial"; then
         drift=$((bad - initial))
-        (( bad >= SMART_BAD_SECTOR_THRESHOLD )) && alerts+="BAD_SECTORS:${bad} "
+        (( SMART_BAD_SECTOR_THRESHOLD > 0 && bad >= SMART_BAD_SECTOR_THRESHOLD )) && alerts+="BAD_SECTORS:${bad} "
         (( drift >= SMART_BAD_SECTOR_DRIFT_THRESHOLD )) && alerts+="BAD_DRIFT:+${drift} "
     fi
     is_uint "$temp" && (( temp >= DISK_TEMP_THRESHOLD_C )) && alerts+="DISK_TEMP:${temp}C "

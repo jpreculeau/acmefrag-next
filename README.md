@@ -29,7 +29,8 @@ English and French, and can print a JSON summary for scripts.
 - As root, refuses code, configuration and state directories that another account
   can modify (exit code 8).
 - Configuration files are plain `KEY=value` lines: they are never executed.
-- Every external command that can hang runs under a time limit.
+- The external commands most likely to hang (`smartctl`, `xfs_db`, `e2freefrag`,
+  `findmnt`, `lsblk`) run under a time limit.
 
 ## Quick start
 

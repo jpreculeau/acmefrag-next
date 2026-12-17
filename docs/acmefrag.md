@@ -87,8 +87,8 @@ must be out of reach of other accounts. As root, it refuses (exit code `8`) any
 file or directory, and each of its parents, that does not belong to a trusted
 account, is a symbolic link, or is writable by a group other than that
 account's (or by everybody, except a root-owned "sticky" parent such as
-`/tmp`). The trusted accounts are root and, **if AcmeFrag belongs to him**, the
-user who ran `sudo`. His primary group is accepted only if it is private to him
+`/tmp`). The trusted accounts are root and, **if AcmeFrag belongs to them**, the
+user who ran `sudo`. Their primary group is accepted only if it is private to them
 (no declared member and no other account has it as primary group: not `users`,
 according to `getent`; with a network directory that does not list every
 account, keep the clone out of group write access: `chmod -R g-w`). The check of
@@ -131,7 +131,7 @@ target is on the root filesystem (bind mounts included); the filesystem is
 neither XFS nor EXT4; the mount is read-only; the disk is an SSD or of unknown
 type (unless `--force-ssd`); another instance is running (code `4`); or the disk
 is in poor health: SMART status other than PASSED (or already recorded by
-`--health`), pending sectors, reallocated sectors beyond
+`--health`), pending sectors, reallocated sectors reaching
 `SMART_BAD_SECTOR_THRESHOLD`, or rising over `SMART_GUARD_DAYS` days of history
 (unless `--force-health`; a simple warning in `--dry-run`). As root, it also
 refuses code, configuration, state directory and report directory that do not
@@ -199,25 +199,29 @@ everything else goes to standard error and the mode becomes non-interactive
 7. Global `xfs_fsr` defragmentation (XFS, bounded duration)
 d. Toggle dry run · q. Quit
 
-### Example output
+### Example (abridged)
 
-The default console is quiet: one line per step with its duration, warnings,
-errors (what, why, what to do) and a final verdict with the log path. The exact
-wording follows the language; the shape is:
-
-```
-✓ Safety checks (1s)
-✓ Scan: 42 fragmented file(s) out of 1870 scanned (31s)
-✓ Defragmentation (4m 12s)
-Done: 8 defragmented, 1 no gain, 1 skipped, 0 failed. Log: /home/user/.local/state/acmefrag/acmefrag.log
-```
-
-With `-v`, one line per file is added, for example:
+Captured from a run in the test harness, with stubbed tools (hence the tiny
+sizes and durations), trimmed and with paths shortened. The default console is
+quiet: a banner, one line per step with its duration, warnings, errors (what,
+why, what to do) and a final verdict with the log path:
 
 ```
-exemple-01.bin: 47 → 1 extents (-46)
-exemple-02.bin: No gain possible (3 extents)
-exemple-03.bin: Modified 12 min ago (still being written?)
+AcmeFrag v5.0.0 — auto — /srv/data
+✓ Safety checks (0s)
+✓ Scan: 50 fragmented file(s) out of 50 scanned (0s)
+Eligible files: 50 / 50 (threshold 4096 MB/extent)
+✓ Defragmentation: 8 defragmented (9s)
+✓ Done: 8 defragmented, 0 no gain, 0 skipped, 0 failed. Log: /home/user/.local/state/acmefrag/acmefrag.log
+```
+
+With `-v`, the banner is followed by details and each file gets one line
+(`[time] (size) name : result`); the first lines of a run:
+
+```
+[13:42:26] (    1B) exemple-01.bin                               : 5 → 1 extents (-4)
+[13:42:27] (    1B) exemple-02.bin                               : 5 → 1 extents (-4)
+[13:42:28] (    1B) exemple-03.bin                               : 5 → 1 extents (-4)
 ```
 
 ## Disk health (`--health`)
@@ -226,9 +230,8 @@ exemple-03.bin: Modified 12 min ago (still being written?)
 acmefrag /srv/data --health
 ```
 
-A `smartctl -n standby -i` probe (external enclosure with a SATA bridge:
-automatic fallback to `-d sat`), then a `smartctl -n standby -H -i -A -l error`
-reading: **no self-test**, and a sleeping disk is not woken up (the measure is
+A `smartctl -n standby -i` probe (SATA bridge: automatic fallback to `-d sat`),
+then a `smartctl -n standby -H -i -A -l error` reading: **no self-test**, and a sleeping disk is not woken up (the measure is
 postponed). Each measure is appended to `<state>/health/<serial number>.tsv`
 (status, attributes 1, 5, 9, 187, 188, 194, 196, 197, 198, 199, ATA errors) and
 compared with the previous one, with the "before → after" change.
@@ -287,7 +290,7 @@ Write your settings as `KEY=value` lines in:
 
 1. `/etc/acmefrag/acmefrag.conf` (system);
 2. `${XDG_CONFIG_HOME:-~/.config}/acmefrag/acmefrag.conf` (user; under `sudo`,
-   that of `SUDO_USER`).
+   `~/.config/acmefrag/acmefrag.conf` in the home directory of `SUDO_USER`).
 
 [`acmefrag.conf.example`](../acmefrag.conf.example) lists every key, commented
 out, with its default and a one-line effect.
@@ -308,9 +311,11 @@ line, separated by spaces (no space inside an item). An unknown key or a
 malformed line gives a warning with the file and line number; for a duplicate,
 the last occurrence wins. `#` starts a comment only at the start of a line:
 after a value, it is part of the value. Booleans: `true|false|yes|no|1|0`. As
-root (under `sudo`), a user file owned by an account other than root is ignored
-with a warning: only `/etc/acmefrag/acmefrag.conf` counts then (the trust check
-stays blocking, code 8, for `/etc` and for `--config`).
+root (under `sudo`), the user file is read only if it passes the trust check
+(see [Security](#security)): owned by root, or by the sudo user when AcmeFrag
+itself belongs to that user, and not writable by anyone else. Otherwise it is
+skipped with a warning (the check stays blocking, code 8, for `/etc` and for
+`--config`).
 
 **Precedence**, from weakest to strongest: defaults < `/etc/acmefrag/acmefrag.conf`
 < user file < `ACMEFRAG_<KEY>` environment variables (for example
@@ -341,15 +346,15 @@ state directory (the trust checks still apply), `ACMEFRAG_TEST_BASH_VERSION`
 | `QOS_NICE` | `19` | CPU niceness (19 = lowest priority) |
 | `QOS_IO_CLASS` | `3` | I/O class: 3 = idle, 2 = best-effort, 1 = realtime |
 | `MONITOR_ENABLE` | `true` | Real-time SMART and temperature monitor |
-| `MONITOR_INTERVAL_SEC` | `30` | Seconds between two readings (1 or more; a SMART reading costs a request to an external enclosure) |
-| `SMART_BAD_SECTOR_THRESHOLD` | `50` | Reallocated sectors (SMART 5): the monitor stops the run, and defragmentation is refused, beyond it (`0` = criterion off) |
+| `MONITOR_INTERVAL_SEC` | `30` | Seconds between two readings (1 or more; a SMART reading costs a request to the disk or its enclosure) |
+| `SMART_BAD_SECTOR_THRESHOLD` | `50` | Reallocated sectors (SMART 5): the monitor stops the run, and defragmentation is refused, as soon as it is reached (`>=`; `0` = criterion off) |
 | `SMART_BAD_SECTOR_DRIFT_THRESHOLD` | `5` | Rise of reallocated sectors during a run that stops it |
 | `DISK_TEMP_THRESHOLD_C` | `60` | Disk temperature that stops the run (°C) |
 | `SYSTEM_TEMP_THRESHOLD_C` | `85` | System temperature that stops the run (°C) |
 | `AUTO_STOP_ON_ALERT` | `true` | Stop the tool in progress on an alert |
 | `SMART_TEMP_ALERT_C` | `55` | `--health`: alert if the disk temperature is strictly above this value (°C) |
 | `SMART_GUARD_DAYS` | `30` | Guard (1 to 3650): period over which a rise of reallocated sectors blocks defragmentation |
-| `TIMEOUT_SMART` | `20` | `smartctl` limit (seconds, integer from 1 to 3600: `0` or more is refused, code 2). Exceeded: `--health` exits with code `13` (JSON `"health":"unavailable"`), the monitor skips the reading and goes on, the guard warns and goes on |
+| `TIMEOUT_SMART` | `20` | `smartctl` limit (seconds, integer from 1 to 3600: `0` or more than 3600 is refused, code 2). Exceeded: `--health` exits with code `13` (JSON `"health":"unavailable"`), the monitor skips the reading and goes on, the guard warns and goes on |
 | `TIMEOUT_XFS_DB` | `60` | `xfs_db` limit (free-space analysis). Exceeded: warning, free space shown as unavailable |
 | `TIMEOUT_E2FREEFRAG` | `60` | `e2freefrag` limit (free-space analysis). Same effect |
 | `TIMEOUT_FINDMNT` | `10` | `findmnt` and `lsblk` limit. Exceeded during the safety checks: refusal (code `10`), because the decision cannot be made. `xfs_fsr` and `e4defrag` have no limit here (long by nature, already monitored) |
@@ -361,7 +366,7 @@ only: no file or variable sets them.
 
 | What | Where |
 |---|---|
-| State directory `<state>` | `${XDG_STATE_HOME:-~/.local/state}/acmefrag` of the calling user (that of `SUDO_USER` under sudo); `/var/log/acmefrag` (`/var/lib/acmefrag` if `/var/log` is not safe) for root without `SUDO_USER` |
+| State directory `<state>` | `${XDG_STATE_HOME:-~/.local/state}/acmefrag` of the calling user (under sudo: `~/.local/state/acmefrag` in the home directory of `SUDO_USER`); `/var/log/acmefrag` (`/var/lib/acmefrag` if `/var/log` is not safe) for root without `SUDO_USER` |
 | Log | `<state>/acmefrag.log` |
 | CSV reports | `REPORT_DIR`, by default `<state>/reports/` |
 | Health history | `<state>/health/<serial number>.tsv` (derived, not configurable) |
@@ -409,11 +414,12 @@ The header words are French in both languages (machine contract). One line per
 name met, so the space of fragmented files is counted once per file, not per
 name. The scan logs each skipped name (`<name>: already handled via <first
 name>`, visible with `-v`) and summarises it ("multi-name" files: files that have
-several names on the disk, not necessarily all inside the target):
+several names on the disk, not necessarily all inside the target). With `-v`,
+the summary line comes just before the step line:
 
 ```
-✓ Scan: 42 fragmented file(s) out of 1870 scanned (31s)
 Multi-name files: 12 (38.5G shared) · links skipped: 15
+✓ Scan: 42 fragmented file(s) out of 1870 scanned (31s)
 ```
 
 ## Exit codes
