@@ -76,7 +76,11 @@ is_true() { [[ "${1,,}" == "true" ]]; }
 # e4defrag sont longs par nature et surveillés par ailleurs.
 run_with_timeout() {
     local secs="$1" rc=0 name arg; shift
-    timeout --kill-after=5 "$secs" "$@" || rc=$?
+    # --foreground : la commande reste dans le groupe du terminal, donc Ctrl+C l'atteint
+    # tout de suite (sans lui, le signal attendrait la fin du délai). Les outils enveloppés
+    # n'ont pas d'enfants : la limite de --foreground est sans effet ici.
+    timeout --foreground --kill-after=5 "$secs" "$@" || rc=$?
+    # Limite connue : un vrai 137 de l'outil (tué par l'OOM) est compté comme un délai.
     if (( rc == 124 || rc == 137 )); then
         # « env VAR=valeur commande » : c'est la commande qu'on nomme
         name="$1"
@@ -86,7 +90,8 @@ run_with_timeout() {
                 name="$arg"; break
             done
         fi
-        log_write WARN "$(t log_cmd_timeout "${name##*/}" "$secs")"
+        # RWT_QUIET=true : le journal a déjà reçu ce WARN (surveillance, un par exécution)
+        [[ "${RWT_QUIET:-}" == true ]] || log_write WARN "$(t log_cmd_timeout "${name##*/}" "$secs")"
         return 124
     fi
     return "$rc"

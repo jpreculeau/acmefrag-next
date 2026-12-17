@@ -101,8 +101,8 @@ config_set_defaults() {
 
     # --- Délais des commandes externes (secondes) ----------------------------------
     # Toute commande qui peut rester bloquée (disque en veille, boîtier muet) est lancée
-    # sous `timeout` : SIGTERM au délai, SIGKILL 5 s plus tard. Entiers >= 1 : un délai
-    # ne se désactive pas (0 est refusé, code 2).
+    # sous `timeout` : SIGTERM au délai, SIGKILL 5 s plus tard. Entiers de 1 à 3600 : un délai
+    # ne se désactive pas (0 ou plus de 3600 : refusé, code 2).
     #  - smartctl dépassé : --health sort en code 13 (JSON health "unavailable") ; la
     #    surveillance saute le relevé et continue ; le garde-fou avant défragmentation
     #    avertit et poursuit (comme pour une mesure impossible).
@@ -124,7 +124,7 @@ config_set_defaults() {
 # Valide la configuration : refuse les valeurs aberrantes au lieu de les corriger
 # silencieusement (une config fausse doit se voir).
 validate_config() {
-    local errors=0 var
+    local errors=0 var v
     for var in INTEL_THRESHOLD_MO DEFAULT_MIN_EXTENTS DEFAULT_TOP_LIMIT MIN_FILE_AGE_MIN \
                GLOBAL_FSR_TIMEOUT_SEC REPORT_MAX_AGE_DAYS QOS_NICE QOS_IO_CLASS \
                MONITOR_INTERVAL_SEC SMART_BAD_SECTOR_THRESHOLD SMART_BAD_SECTOR_DRIFT_THRESHOLD \
@@ -145,8 +145,10 @@ validate_config() {
         err "$(t err_cfg_min MONITOR_INTERVAL_SEC 1)"; errors=$((errors + 1))
     fi
     for var in TIMEOUT_SMART TIMEOUT_XFS_DB TIMEOUT_E2FREEFRAG TIMEOUT_FINDMNT; do
-        if is_uint "${!var}" && (( ${!var} < 1 )); then
-            err "$(t err_cfg_min "$var" 1)"; errors=$((errors + 1))
+        # Longueur d'abord : une valeur énorme ferait déborder (( )) (négatif, ou même « sans délai »)
+        v="${!var}"
+        if is_uint "$v" && (( ${#v} > 4 || v < 1 || v > 3600 )); then
+            err "$(t err_cfg_range "$var" 1 3600)"; errors=$((errors + 1))
         fi
     done
     if is_uint "$SMART_GUARD_DAYS" && (( SMART_GUARD_DAYS < 1 || SMART_GUARD_DAYS > 3650 )); then

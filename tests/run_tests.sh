@@ -1920,6 +1920,96 @@ check "version de bash : contrôle en tête de fichier, avant tout source" bash 
     [[ -n \$n && -n \$s && \$n -lt \$s ]]"
 rm -rf "$TO"
 
+echo "tour de correction 1 : garde de bash, racine, Ctrl+C, bornes"
+TO="$ROOT/.timeouts2"; mkdir -p "$TO/bin" "$TO/cible"
+for outil in lsblk findmnt; do printf '#!/usr/bin/env bash\nexec sleep 30\n' > "$TO/bin/$outil"; chmod +x "$TO/bin/$outil"; done
+bv() { bash -c "source '$ROOT/AcmeFrag.sh'; if _bash_version_refused \"\$@\" 2>/dev/null; then echo 0; else echo 1; fi" _ "$@"; }
+check "bash_guard : vrai bash trop ancien, la valeur d'essai « 5 0 » ne le sauve pas" eq "$(bv 3 2 '5 0')" 0
+check "bash_guard : vrai 4.3, « 9 9 » ne le sauve pas" eq "$(bv 4 3 '9 9')" 0
+check "bash_guard : vrai 5.2, essai « 4 3 » refuse" eq "$(bv 5 2 '4 3')" 0
+check "bash_guard : essai « abc » ignoré" eq "$(bv 5 2 'abc')" 1
+check "bash_guard : essai « 4 3x » ignoré" eq "$(bv 5 2 '4 3x')" 1
+check "bash_guard : essai vide ignoré" eq "$(bv 5 2 '')" 1
+check "bash_guard : 4.4 accepté" eq "$(bv 4 4 '4 4')" 1
+check "bash_guard : « abc » en production : accepté (code 0)" eq "$(ACMEFRAG_TEST_BASH_VERSION=abc rc_quiet "$ROOT/AcmeFrag.sh" --version)" 0
+# shellcheck disable=SC2016  # texte littéral cherché ou écrit tel quel
+check "bash_guard : le vrai BASH_VERSINFO est lu" grep -q '_bash_version_refused "${BASH_VERSINFO\[0\]' "$ROOT/AcmeFrag.sh"
+
+# Fermeture par défaut : findmnt qui échoue pour la cible seulement
+# shellcheck disable=SC2016  # texte littéral cherché ou écrit tel quel
+printf '#!/usr/bin/env bash\nfor a; do [[ "$a" == / ]] && { echo "  8:1"; exit 0; }; done\nexit 1\n' > "$TO/bin/findmnt"
+check "root_fs_empty_refuses : devno de la cible vide -> refus" bash -c "
+    source '$ROOT/AcmeFrag.sh'; load_modules; set +e; LOG_OK=false; PATH='$TO/bin':\$PATH
+    check_not_root_fs '$TO/cible' >/dev/null 2>&1; [[ \$? -eq 1 ]]"
+check "root_fs_empty_refuses : ALLOW_ROOT_FS n'autorise pas une valeur inconnue" bash -c "
+    source '$ROOT/AcmeFrag.sh'; load_modules; set +e; LOG_OK=false; ALLOW_ROOT_FS=true; PATH='$TO/bin':\$PATH
+    check_not_root_fs '$TO/cible' >/dev/null 2>&1; [[ \$? -eq 1 ]]"
+check "findmnt en échec : vérification SSD refusée (source inconnue)" bash -c "
+    source '$ROOT/AcmeFrag.sh'; load_modules; set +e; LOG_OK=false; PATH='$TO/bin':\$PATH
+    check_ssd_warning '$TO/cible' >/dev/null 2>&1; [[ \$? -eq 1 ]]"
+printf '#!/usr/bin/env bash\nexec sleep 30\n' > "$TO/bin/findmnt"
+
+# Ctrl+C / SIGTERM : l'outil enveloppé reste dans le groupe du terminal
+cat > "$TO/int.sh" <<EOS
+source '$ROOT/AcmeFrag.sh'; load_modules; set +e; LOG_OK=false
+trap 'exit 143' TERM
+run_with_timeout 8 sleep 30
+exit 99
+EOS
+setsid bash "$TO/int.sh" > /dev/null 2>&1 &
+ipid=$!
+sleep 1
+d=$SECONDS; kill -TERM -- "-$ipid" 2>/dev/null; wait "$ipid"; irc=$?; BORNE_S=$((SECONDS - d))
+check "sigint_during_timeout : signal du groupe -> 143" eq "$irc" 143
+check "sigint_during_timeout : rendu en moins de 3 s (pas à l'échéance du délai)" test "$BORNE_S" -lt 3
+
+# check_disk_health : lsblk muet -> refus
+check "garde-fou : lsblk muet -> refus (fermeture par défaut)" bash -c "
+    source '$ROOT/AcmeFrag.sh'; load_modules; set +e; VERBOSITY=2; LOG_OK=false; TIMEOUT_FINDMNT=1
+    printf '#!/usr/bin/env bash\necho /dev/fake1\n' > '$TO/bin/findmnt'
+    PATH='$TO/bin':\$PATH
+    out=\$(check_disk_health '$TO/cible' 2>&1); rc=\$?; [[ \$rc -eq 1 && \$out == *lsblk* ]]"
+printf '#!/usr/bin/env bash\nexec sleep 30\n' > "$TO/bin/findmnt"
+# --health : message de délai seulement sur un vrai délai
+check "--health : disque introuvable (pas un délai) -> 13, sans « ne répond pas »" bash -c "
+    source '$ROOT/AcmeFrag.sh'; load_modules; set +e; VERBOSITY=1; LOG_OK=false
+    disk_device() { return 1; }; STATE_DIR='$TO'
+    out=\$(run_health_check '$TO/cible' 2>&1); rc=\$?
+    [[ \$rc -eq 13 && \$out != *'ne répond pas'* && \$out == *'introuvable'* ]]"
+check "--health : lsblk qui expire (124) -> message de délai" bash -c "
+    source '$ROOT/AcmeFrag.sh'; load_modules; set +e; VERBOSITY=1; LOG_OK=false
+    disk_device() { return 124; }; STATE_DIR='$TO'
+    out=\$(run_health_check '$TO/cible' 2>&1); rc=\$?
+    [[ \$rc -eq 13 && \$out == *'ne répond pas'* ]]"
+
+# Bornes des délais
+for k in SMART XFS_DB E2FREEFRAG FINDMNT; do
+    check "TIMEOUT_$k=3601 -> code 2" eq "$(rc_quiet env "ACMEFRAG_TIMEOUT_$k=3601" "$ROOT/AcmeFrag.sh" --auto --dry-run /x)" 2
+    check "TIMEOUT_$k=3600 accepté par la validation" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; LOG_OK=false; TIMEOUT_$k=3600; validate_config"
+done
+check "TIMEOUT_SMART=99999999999999999999 -> code 2 (pas de débordement)" eq "$(rc_quiet env ACMEFRAG_TIMEOUT_SMART=99999999999999999999 "$ROOT/AcmeFrag.sh" --auto --dry-run /x)" 2
+check "TIMEOUT_SMART=3601 : message de plage" grep -q 'entre 1 et 3600' <<< "$(ACMEFRAG_TIMEOUT_SMART=3601 "$ROOT/AcmeFrag.sh" --auto --dry-run /x </dev/null 2>&1)"
+
+# Journal : un seul WARN par exécution pour les relevés manqués, puis un bilan
+printf '#!/usr/bin/env bash\nexec sleep 30\n' > "$TO/bin/smartctl"; chmod +x "$TO/bin/smartctl"
+MT="$TO/mon"; mkdir -p "$MT"
+bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; VERBOSITY=0; TIMEOUT_SMART=1 MONITOR_INTERVAL_SEC=1 AUTO_STOP_ON_ALERT=true
+    log_init '$MT/m.log'; MONITOR_DIR='$MT'; PATH='$TO/bin':\$PATH
+    _system_temp() { echo 30; }
+    _monitor_loop /dev/fake '' true \$\$ &
+    lp=\$!
+    sleep 8
+    kill \$lp; wait \$lp 2>/dev/null" > /dev/null 2>&1
+check "smart_poll_warn_once : un seul WARN nommant smartctl malgré plusieurs relevés" eq "$(grep -c 'smartctl' "$MT/m.log")" 1
+check "smart_poll_warn_once : bilan des relevés sautés en fin de surveillance" grep -qE ' WARN .* [2-9][0-9]* ' "$MT/m.log"
+check "smart_poll_warn_once : jamais de demande d'arrêt" not test -e "$MT/stop"
+
+# getent borné, ancien chemin de journal retiré des docs
+check "getent : appelé sous timeout (lib/config.sh)" eq "$(grep -n 'getent passwd' "$ROOT/lib/config.sh" | grep -vc 'timeout')" 0
+check "docs : plus de <state>/reports/acmefrag_<date>.log" not grep -rq 'acmefrag_<' "$ROOT/docs"
+check "run_with_timeout : --foreground (Ctrl+C atteint l'outil)" grep -q 'timeout --foreground --kill-after=5' "$ROOT/lib/common.sh"
+rm -rf "$TO"
+
 echo "isolation"
 check "aucun appel à sudo pendant les tests" eq "$(cat "$SUDO_LOG")" ""
 

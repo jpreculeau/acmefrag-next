@@ -141,6 +141,7 @@ smart_unavailable=SMART indisponible sur %s (smartmontools absent ou boîtier ex
 ok_monitor_started=Surveillance active sur %s (relevé toutes les %ss)
 log_monitor_alerts=surveillance : alertes %s
 log_cmd_timeout=%s sans réponse après %s s : interrompu
+log_monitor_smart_skipped=surveillance : %s relevé(s) SMART sauté(s) (délai dépassé)
 warn_monitor_smart_timeout=SMART sans réponse après %s s : relevé sauté, la surveillance continue (prochain essai dans %s s)
 monitor_status=surveillance : bad_sectors=%s bad_drift=+%s disk_temp=%s system_temp=%s alerts=%s
 
@@ -266,6 +267,7 @@ health_temp_alert=Température %s °C au-dessus du seuil (%s °C)
 hu_standby=%s en veille : mesure reportée (disque non réveillé)
 hu_smart_timeout=%s : SMART sans réponse après %s s : mesure impossible
 hu_mount_timeout=%s : le montage ne répond pas après %s s : mesure impossible
+hu_device_unknown=%s : disque du montage introuvable : mesure impossible
 hu_history_link=Historique refusé (lien symbolique) : %s
 hu_history_unwritable=historique non inscriptible : %s
 hu_target_missing=cible %s absente ou disque non monté

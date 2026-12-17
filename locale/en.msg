@@ -144,6 +144,7 @@ smart_unavailable=SMART unavailable on %s (smartmontools missing or external enc
 ok_monitor_started=Monitoring active on %s (reading every %ss)
 log_monitor_alerts=monitor: alerts %s
 log_cmd_timeout=%s gave no answer after %s s: interrupted
+log_monitor_smart_skipped=monitor: %s SMART reading(s) skipped (timeout)
 warn_monitor_smart_timeout=SMART gave no answer after %s s: reading skipped, monitoring continues (next try in %s s)
 monitor_status=monitor: bad_sectors=%s bad_drift=+%s disk_temp=%s system_temp=%s alerts=%s
 
@@ -269,6 +270,7 @@ health_temp_alert=Temperature %s °C above the threshold (%s °C)
 hu_standby=%s in standby: measurement postponed (disk not woken up)
 hu_smart_timeout=%s: SMART gave no answer after %s s: measurement impossible
 hu_mount_timeout=%s: the mount gave no answer after %s s: measurement impossible
+hu_device_unknown=%s: disk behind the mount not found: measurement impossible
 hu_history_link=History refused (symbolic link): %s
 hu_history_unwritable=history not writable: %s
 hu_target_missing=target %s missing or disk not mounted

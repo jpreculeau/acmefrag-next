@@ -48,25 +48,44 @@ _monitor_alerts() {
     printf '%s\n' "${alerts% }"
 }
 
+# Bilan des relevés SMART sautés (délai dépassé), au journal, en fin de surveillance
+_monitor_summary() {
+    (( $1 > 0 )) && log_write WARN "$(t log_monitor_smart_skipped "$1")"
+    return 0
+}
+
 # Boucle de surveillance (exécutée en arrière-plan)
 _monitor_loop() {
     local dev="$1" args="$2" smart="$3" parent="$4"
-    local initial_bad="NA" bad temp sys drift alerts last_alerts="" reading rc timed_out=false
+    local initial_bad="NA" bad temp sys drift alerts last_alerts="" reading rc missed=0
     # Ne pas hériter du verrou : un `sleep` orphelin le garderait après la fin du script
     if [[ -n "${LOCK_FD:-}" ]]; then exec {LOCK_FD}>&-; fi
-    [[ "$smart" == true ]] && read -r initial_bad _ < <(_smart_read "$dev" "$args")
+    # Un smartctl muet : un seul WARN au journal et un seul avertissement affiché par
+    # exécution (le premier délai dépassé) ; ensuite RWT_QUIET=true et on ne fait que
+    # compter, le bilan est écrit à la fin (arrêt par SIGTERM compris).
+    trap '_monitor_summary "$missed"; exit "$EXIT_OK"' TERM
+    if [[ "$smart" == true ]]; then
+        rc=0; reading=$(_smart_read "$dev" "$args") || rc=$?
+        read -r initial_bad _ <<< "$reading"
+        if (( rc == 124 )); then
+            missed=$((missed + 1)); RWT_QUIET=true
+            out_warn "$(t warn_monitor_smart_timeout "$TIMEOUT_SMART" "$MONITOR_INTERVAL_SEC")"
+        fi
+    fi
     while kill -0 "$parent" 2>/dev/null; do
         bad=NA temp=NA drift=0
         if [[ "$smart" == true ]]; then
             # Un smartctl muet saute ce relevé (valeurs NA, donc ni alerte ni arrêt) et la
-            # boucle continue : un seul avertissement par série de relevés manqués.
+            # boucle continue.
             rc=0; reading=$(_smart_read "$dev" "$args") || rc=$?
             read -r bad temp <<< "$reading"
             if (( rc == 124 )); then
-                $timed_out || out_warn "$(t warn_monitor_smart_timeout "$TIMEOUT_SMART" "$MONITOR_INTERVAL_SEC")"
-                timed_out=true
+                missed=$((missed + 1))
+                if [[ "${RWT_QUIET:-}" != true ]]; then
+                    RWT_QUIET=true
+                    out_warn "$(t warn_monitor_smart_timeout "$TIMEOUT_SMART" "$MONITOR_INTERVAL_SEC")"
+                fi
             else
-                timed_out=false
                 # Premier relevé manqué : la référence de la dérive est le premier relevé réussi
                 [[ "$initial_bad" == NA ]] && initial_bad="$bad"
             fi
@@ -86,6 +105,7 @@ _monitor_loop() {
         last_alerts="$alerts"
         sleep "$MONITOR_INTERVAL_SEC" & wait $! || true
     done
+    _monitor_summary "$missed"
 }
 
 # Surveillance utile ? Pas en simulation automatique (rien n'est écrit) ; en
@@ -97,7 +117,7 @@ monitor_wanted() {
 
 start_security_monitor() {
     local target="$1" dev args="" smart=false
-    dev=$(disk_device "$target")
+    dev=$(disk_device "$target") || dev=""       # inconnu : SMART indisponible, la surveillance continue
     if args=$(smart_args "$dev"); then
         smart=true
     else

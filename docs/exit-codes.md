@@ -8,7 +8,7 @@ AcmeFrag.
 | Code | Meaning | When | What to do |
 |---|---|---|---|
 | `0` | Success | The run finished, or there was nothing to do (no eligible file, no new health degradation, `--help`, `--version`, `--print-config`). | Nothing. |
-| `1` | Error | An unexpected error, or every processed file failed. | Read the log (`<state>/reports/acmefrag_<date>.log`) and the message on the screen. |
+| `1` | Error | An unexpected error, or every processed file failed. | Read the log (`<state>/acmefrag.log`) and the message on the screen. |
 | `2` | Usage error | Unknown option, missing or invalid value, `-q` together with `-v`, two targets, no target and no `DEFAULT_TARGET`, invalid configuration, `--format json` with `--interactive`. Nothing was done. | Fix the command line or the configuration (`--help`, `--print-config`). |
 | `3` | Missing dependency | A required tool is absent: `findmnt`, `lsblk`, `filefrag`, `flock`, `timeout`, `sudo` when root is needed, `xfs_fsr` (XFS target) or `e4defrag` (EXT4 target); also bash older than 4.4 (checked first, before anything is loaded). Detected before any privilege escalation, except the filesystem tools, which need the mount. | Install the package named in the message (`util-linux`, `e2fsprogs`, `xfsprogs`, `coreutils`). |
 | `4` | Already running | Another instance holds the lock. | Wait for it to finish, or check that no stale process remains. |

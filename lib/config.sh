@@ -144,7 +144,8 @@ config_user_file() {
     local home
     if [[ -n "${ACMEFRAG_USER_CONF:-}" ]]; then printf '%s\n' "$ACMEFRAG_USER_CONF"; return 0; fi
     if is_root && [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
-        home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6) || home=""
+        # Même délai que dans AcmeFrag.sh : lib/common.sh (run_with_timeout) n'est pas encore chargé ici
+        home=$(timeout --kill-after=5 10 getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6) || home=""
         [[ -n "$home" ]] && printf '%s\n' "$home/.config/acmefrag/acmefrag.conf"
         return 0
     fi

@@ -12,21 +12,43 @@
 #     anything is sourced, and uses only syntax bash 3.2 can parse: an old bash gets
 #     one clear line (French and English, the catalogue is not loaded yet) and exit
 #     code 3 (missing dependency; the EXIT_* constants are not defined yet).
-#     ACMEFRAG_TEST_BASH_VERSION="MAJOR MINOR" is TEST-ONLY (like ACMEFRAG_STATE_DIR): it
-#     simulates a version; in production the real BASH_VERSINFO decides.
+#     ACMEFRAG_TEST_BASH_VERSION="MAJOR MINOR" is TEST-ONLY (like ACMEFRAG_STATE_DIR): the
+#     real BASH_VERSINFO is ALWAYS checked first; the test value can only add a refusal
+#     (a simulated old version), never rescue an old bash; a value that is not two
+#     numbers is ignored.
 # FR: bash >= 4.4 requis. Ce contrôle est la première commande du fichier, avant tout
 #     chargement, en syntaxe lisible par bash 3.2 : un vieux bash reçoit une ligne claire
 #     (français et anglais, le catalogue n'est pas encore chargé) et le code 3 (dépendance
 #     absente ; les constantes EXIT_* n'existent pas encore). ACMEFRAG_TEST_BASH_VERSION=
-#     "MAJEUR MINEUR" sert aux essais seulement ; en production, BASH_VERSINFO décide.
+#     "MAJEUR MINEUR" sert aux essais seulement : le vrai BASH_VERSINFO est TOUJOURS
+#     contrôlé d'abord ; la valeur d'essai ne peut qu'ajouter un refus, jamais sauver un
+#     vieux bash ; une valeur qui n'est pas deux nombres est ignorée.
 _bv_exit=3                    # = EXIT_DEPENDENCY (lib/common.sh)
-_bv="${ACMEFRAG_TEST_BASH_VERSION:-${BASH_VERSINFO[0]:-0} ${BASH_VERSINFO[1]:-0}}"
-_bv_major="${_bv%% *}"; _bv_minor="${_bv#* }"
-if [ "$_bv_major" -lt 4 ] || { [ "$_bv_major" -eq 4 ] && [ "$_bv_minor" -lt 4 ]; }; then
-    echo "AcmeFrag: bash 4.4 ou plus récent requis (trouvé ${_bv_major}.${_bv_minor}) / bash 4.4 or newer required (found ${_bv_major}.${_bv_minor})" >&2
+_bv_found=""
+# Version $1.$2 trop ancienne (< 4.4) ou illisible ? 0 = oui.
+_bash_too_old() {
+    case "$1" in ''|*[!0-9]*) return 0 ;; esac
+    case "$2" in ''|*[!0-9]*) return 0 ;; esac
+    [ "${#1}" -gt 4 ] && return 1
+    [ "$1" -lt 4 ] || { [ "$1" -eq 4 ] && [ "$2" -lt 4 ]; }
+}
+# $1 $2 = vraie version, $3 = valeur d'essai (« MAJEUR MINEUR », ou vide). 0 = refusé ;
+# _bv_found reçoit la version qui a causé le refus.
+_bash_version_refused() {
+    local tmaj tmin
+    if _bash_too_old "$1" "$2"; then _bv_found="$1.$2"; return 0; fi
+    [ -n "$3" ] || return 1
+    tmaj="${3%% *}"; tmin="${3#* }"
+    case "$tmaj$tmin" in *[!0-9]*) return 1 ;; esac          # pas deux nombres : ignorée
+    case "$3" in *" "*" "*) return 1 ;; *" "*) ;; *) return 1 ;; esac
+    if _bash_too_old "$tmaj" "$tmin"; then _bv_found="$tmaj.$tmin"; return 0; fi
+    return 1
+}
+if _bash_version_refused "${BASH_VERSINFO[0]:-0}" "${BASH_VERSINFO[1]:-0}" "${ACMEFRAG_TEST_BASH_VERSION:-}"; then
+    echo "AcmeFrag: bash 4.4 ou plus récent requis (trouvé ${_bv_found}) / bash 4.4 or newer required (found ${_bv_found})" >&2
     exit "$_bv_exit"
 fi
-unset _bv _bv_major _bv_minor _bv_exit
+unset _bv_found _bv_exit
 
 set -Eeuo pipefail
 

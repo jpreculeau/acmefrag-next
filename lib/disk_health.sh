@@ -226,7 +226,13 @@ _health_unavailable() {
 # Retour : 0, EXIT_HEALTH_ALERT ou EXIT_HEALTH_UNAVAILABLE.
 run_health_check() {
     local dev rec rc=0 serial state file written=true msg
-    dev=$(disk_device "$1") || { _health_unavailable hu_mount_timeout "$1" "$TIMEOUT_FINDMNT"; return; }
+    dev=$(disk_device "$1") || rc=$?
+    case "$rc" in
+        0) ;;
+        124) _health_unavailable hu_mount_timeout "$1" "$TIMEOUT_FINDMNT"; return ;;
+        *) _health_unavailable hu_device_unknown "$1"; return ;;
+    esac
+    rc=0
     title "$(t title_health "$dev")"
     rec=$(_health_read "$dev" -n standby) || rc=$?
     case "$rc" in
@@ -334,7 +340,13 @@ _health_refusal() {
 check_disk_health() {
     local dev rec reason rc=0
     local -a opts=()
-    dev=$(disk_device "$1") || { warn "$(t warn_smart_unverifiable "$1")"; return 0; }
+    dev=$(disk_device "$1") || rc=$?
+    if (( rc == 124 )); then       # lsblk muet : la décision de sécurité ne peut pas être prise
+        err "$(t err_probe_timeout lsblk "$TIMEOUT_FINDMNT")" "$(t todo_probe_timeout)" "$(t why_probe_timeout)"
+        return 1
+    elif (( rc != 0 )); then
+        warn "$(t warn_smart_unverifiable "$1")"; return 0
+    fi
     # Simulation : rien ne sera écrit, inutile de réveiller un disque en veille
     is_true "$DRY_RUN" && opts=(-n standby)
     rec=$(_health_read "$dev" "${opts[@]}") || rc=$?

@@ -186,7 +186,7 @@ Une clé inconnue ou une ligne mal formée donne un avertissement avec le fichie
 | `SMART_TEMP_ALERT_C` | `55` | `--health` : alerte si la température du disque dépasse ce seuil (°C) |
 | `SMART_GUARD_DAYS` | `30` | Garde-fou (1 à 3650) : période sur laquelle une hausse des secteurs réalloués bloque la défragmentation |
 | `ALLOW_SSD_DEFRAG` / `ALLOW_ROOT_FS` | `false` | Garde-fous |
-| `TIMEOUT_SMART` | `20` | Délai de `smartctl` (secondes, entier >= 1 : `0` est refusé, code 2). Dépassé : `--health` sort en code `13` (JSON `"health":"unavailable"`), la surveillance saute le relevé et continue, le garde-fou avertit et poursuit |
+| `TIMEOUT_SMART` | `20` | Délai de `smartctl` (secondes, entier de 1 à 3600 : `0` ou au-delà est refusé, code 2). Dépassé : `--health` sort en code `13` (JSON `"health":"unavailable"`), la surveillance saute le relevé et continue, le garde-fou avertit et poursuit |
 | `TIMEOUT_XFS_DB` / `TIMEOUT_E2FREEFRAG` | `60` / `60` | Délai de `xfs_db` / `e2freefrag` (analyse des zones libres). Dépassé : avertissement, espace libre « indisponible » |
 | `TIMEOUT_FINDMNT` | `10` | Délai de `findmnt` et `lsblk`. Dépassé pendant les vérifications de sécurité : refus (code `10`), la décision ne pouvant pas être prise. `xfs_fsr` et `e4defrag` n'ont pas de délai (longs par nature, déjà surveillés) |
 

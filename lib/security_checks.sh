@@ -54,8 +54,15 @@ check_filesystem_type() {
 # Protège le disque système : si le disque est absent ou démonté, son point de montage devient
 # un simple dossier de la racine — on ne doit surtout pas le « défragmenter ».
 check_not_root_fs() {
-    # Comparaison par numéro de périphérique : un bind mount du FS racine est refusé aussi
-    [[ "$(fs_devno "$1")" != "$(fs_devno /)" ]] && return 0
+    # Comparaison par numéro de périphérique : un bind mount du FS racine est refusé aussi.
+    # Une valeur vide (findmnt en échec ou expiré) n'est jamais « différente » : refus.
+    local dev root
+    dev=$(fs_devno "$1"); root=$(fs_devno /)
+    if [[ -z "$dev" || -z "$root" ]]; then
+        err "$(t err_probe_timeout findmnt "$TIMEOUT_FINDMNT")" "$(t todo_probe_timeout)" "$(t why_probe_timeout)"
+        return 1
+    fi
+    [[ "$dev" != "$root" ]] && return 0
     if is_true "$ALLOW_ROOT_FS"; then
         warn "$(t warn_root_fs_allowed)"
         return 0
@@ -75,8 +82,9 @@ check_mounted_rw() {
 check_ssd_warning() {
     local kind rc=0
     kind=$(disk_kind "$1") || rc=$?
-    if (( rc == 124 )); then
-        err "$(t err_probe_timeout lsblk "$TIMEOUT_FINDMNT")" "$(t todo_probe_timeout)" "$(t why_probe_timeout)"
+    if (( rc != 0 )); then      # 124 : lsblk expiré ; 1 : source du montage inconnue (findmnt)
+        local probe=FINDMNT; (( rc == 124 )) && probe=LSBLK
+        err "$(t err_probe_timeout "${probe,,}" "$TIMEOUT_FINDMNT")" "$(t todo_probe_timeout)" "$(t why_probe_timeout)"
         return 1
     fi
     case "$kind" in
