@@ -16,9 +16,9 @@ ou garde les messages avec `2>run.log`.
   avant la relance par `sudo`), un fichier de code ou de catalogue refusé au
   chargement en root (code `8`), ou une relance par `sudo` en échec. Il en va de
   même des autres sorties prises avant ce point : une configuration invalide ou
-  aucune cible (code `2`, y compris si la saisie de la cible est abandonnée), un
-  dossier d'état refusé (code `8`), et une cible par défaut sur laquelle `findmnt`
-  ne répond pas (code `10`, refus de sécurité).
+  aucune cible (code `2`, y compris si la saisie de la cible est abandonnée), aucun
+  dossier d'état système sûr (ni `/var/log` ni `/var/lib`, code `8`), et une cible par défaut sur
+  laquelle `findmnt` ne répond pas (code `10`, refus de sécurité).
 - L'objet est le même dans les deux langues : clés et valeurs énumérées en
   anglais, aucun texte traduit. `--lang` ne change que la sortie d'erreur.
 - Un seul objet par exécution, écrit à la fin, quel que soit le code de sortie

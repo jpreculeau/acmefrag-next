@@ -64,9 +64,11 @@ kv_parse_line() {
 #     config_log_only LEVEL MESSAGE: log line only, no console (a structural fact
 #     that is not worth a warning on every run).
 #     While CONFIG_QUIET is set (by main only: the process about to relaunch
-#     itself under sudo), console lines are buffered, not printed: they are shown
-#     once, by the process that does the work. If the process exits before the
-#     relaunch (exec skips the EXIT trap), config_flush_warnings prints them.
+#     itself, under sudo or, as root, under nice/ionice), console lines are
+#     buffered, not printed: they are shown once, by the process that does the
+#     work. If the process exits before the relaunch (exec skips the EXIT trap),
+#     config_flush_warnings prints them; when no relaunch follows, apply_qos
+#     flushes them and clears CONFIG_QUIET.
 # FR: Messages de configuration, sur stderr (stdout reste propre pour
 #     --print-config). _config_warn [-s] MESSAGE suit les règles de lib/output.sh :
 #     la marque « ! » (pas d'émoji), un avertissement est masqué par -q sauf s'il
@@ -76,9 +78,11 @@ kv_parse_line() {
 #     config_log_only NIVEAU MESSAGE : ligne de journal seulement, rien à la
 #     console (un fait structurel qui ne vaut pas un avertissement à chaque passage).
 #     Si CONFIG_QUIET (posé par main seulement : processus sur le point de se
-#     relancer sous sudo), les lignes de console sont mises en tampon : affichées
-#     une fois par le processus qui travaille, ou par config_flush_warnings si le
-#     processus sort avant la relance (exec n'exécute pas le trap EXIT).
+#     relancer, sous sudo ou, en root, sous nice/ionice), les lignes de console
+#     sont mises en tampon : affichées une fois par le processus qui travaille,
+#     ou par config_flush_warnings si le processus sort avant la relance (exec
+#     n'exécute pas le trap EXIT) ; sans relance, apply_qos les affiche et vide
+#     CONFIG_QUIET.
 CONFIG_WARN_BUF=() CONFIG_LOG_BUF=()
 _config_warn() {
     local safety=false msg
@@ -103,7 +107,7 @@ config_replay_log() {
     CONFIG_LOG_BUF=()
 }
 
-# Running as root? Isolated so tests can stub it. / Isolé pour les tests.
+# Running as root? Isolated so tests can stub it. / Isolé pour que les tests puissent le remplacer.
 is_root() { (( EUID == 0 )); }
 
 _config_is_key() { local k; for k in "${CONFIG_KEYS[@]}"; do [[ "$k" == "$1" ]] && return 0; done; return 1; }
@@ -249,7 +253,7 @@ config_load() {
     return 0
 }
 
-# CLI layer: set KEY to VALUE with origin "cli". / Couche CLI.
+# CLI layer: set KEY to VALUE with origin "cli". / Couche CLI : pose CLÉ à VALEUR, origine « cli ».
 config_set_cli() { _config_assign "$1" "$2" cli cli; }
 
 # One line per key: KEY=value  # origin (lists: space-separated)

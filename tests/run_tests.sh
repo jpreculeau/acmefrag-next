@@ -640,7 +640,7 @@ printf '1:5 2 10 /t/x\0001:5 2 10 /t/y\0001:5 3 10 /t/z\000' \
     | _dedupe_inodes "$DF/race.links" "$DF/race.stats" | tr '\0' '\n' > "$DF/race.out"
 check "liens : lien ajouté après tous les noms connus -> pas de re-mesure" eq "$(cat "$DF/race.out")" "/t/x"
 check "liens : lien ajouté après -> espace partagé compté une fois" eq "$(scan_stat shared "$DF/race.stats")" 10
-# Link directories (LINK_DIRS): an inode is measured under a name OUTSIDE them
+# Dossiers de liens (LINK_DIRS) : un inode est mesuré sous un nom HORS de ces dossiers
 echo "link directories"
 check "default_excludes : liste par défaut exacte" eq "$( ( config_set_defaults; echo "${SCAN_EXCLUDES[*]}" ) )" '*.tmp *.part *.parts *.crdownload *~'
 check "link_dirs : vide par défaut" eq "$( ( config_set_defaults; echo "${#LINK_DIRS[@]}" ) )" 0
