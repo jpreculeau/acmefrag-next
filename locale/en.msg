@@ -75,6 +75,8 @@ warn_cfg_bad_line=%s:%s: line ignored (expected KEY=value)
 warn_cfg_unknown_key=%s:%s: unknown key ignored: %s
 err_cfg_missing=Configuration file not found or unreadable: %s
 warn_cfg_user_untrusted=%s ignored: it is not trusted (owner other than root, or than the sudo user who owns AcmeFrag; or a link; or modifiable by another account)
+err_legacy_dry_run=DRY_RUN is no longer read from the environment: use -n or --dry-run (refused, so that a requested simulation does not become a real run)
+warn_cfg_legacy_env=Unprefixed environment variables are no longer read (old name -> replacement): %s
 warn_cfg_legacy_etc=%s is no longer read: move its settings (KEY=value lines) to %s
 warn_cfg_localconf=%s is no longer read: move its settings (KEY=value lines) to %s
 err_cfg_uint=%s must be a non-negative integer (value: '%s')

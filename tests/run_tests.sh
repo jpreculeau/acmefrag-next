@@ -9,7 +9,14 @@ SOURCE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT=$(mktemp -d)
 trap 'rm -rf "$ROOT"' EXIT
 tar -C "$SOURCE" --exclude=./.git --exclude=./local.conf --exclude=./reports -cf - . | tar -C "$ROOT" -xf -
-export ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF=/nonexistent LC_ALL=C.UTF-8
+export ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF=/nonexistent ACMEFRAG_LEGACY_SYSTEM_CONF=/nonexistent LC_ALL=C.UTF-8
+# Variables d'environnement sans préfixe de 4.x : ni héritées de la machine, ni exportées par la suite
+unset DEFAULT_TARGET ALLOW_ROOT_FS INTEL_THRESHOLD_MO DEFAULT_MIN_EXTENTS DEFAULT_TOP_LIMIT \
+    MIN_FILE_AGE_MIN GLOBAL_FSR_TIMEOUT_SEC SCAN_EXCLUDES REPORT_DIR REPORT_MAX_AGE_DAYS \
+    ALLOW_SSD_DEFRAG QOS_ENABLE QOS_NICE QOS_IO_CLASS MONITOR_ENABLE MONITOR_INTERVAL_SEC \
+    SMART_BAD_SECTOR_THRESHOLD SMART_BAD_SECTOR_DRIFT_THRESHOLD DISK_TEMP_THRESHOLD_C \
+    SYSTEM_TEMP_THRESHOLD_C AUTO_STOP_ON_ALERT SMART_TEMP_ALERT_C SMART_GUARD_DAYS \
+    DRY_RUN FORCE_SSD FORCE_HEALTH
 # Aucun dossier sbin ajouté au PATH par AcmeFrag.sh pendant les essais : un outil retiré du PATH reste absent
 export ACMEFRAG_TEST_SBIN=
 # Faux sudo en tête du PATH : un lancement qui atteindrait `exec sudo` ne doit
@@ -168,6 +175,27 @@ check "ancien /etc/acmefrag.conf : avertissement qui nomme l'ancien et le nouvea
 check "ancien /etc/acmefrag.conf : jamais lu" grep -qx 'DEFAULT_TARGET=  # default' <<< "$oe"
 oe=$(ACMEFRAG_LEGACY_SYSTEM_CONF="$CF/absent-old.conf" "$ROOT/AcmeFrag.sh" --print-config 2>&1)
 check "ancien /etc/acmefrag.conf absent : aucun avertissement" eq "$(grep -c "n.est plus lu" <<< "$oe")" 0
+echo "variables d'environnement sans préfixe de 4.x"
+ue=$(INTEL_THRESHOLD_MO=999 FORCE_SSD=true "$ROOT/AcmeFrag.sh" --print-config 2>&1)
+check "env 4.x : réglage sans préfixe avertit et cite ACMEFRAG_<CLE>" grep -q "INTEL_THRESHOLD_MO.*ACMEFRAG_INTEL_THRESHOLD_MO" <<< "$ue"
+check "env 4.x : option d'exécution renvoie à l'option" grep -q "FORCE_SSD.*--force-ssd" <<< "$ue"
+check "env 4.x : un seul avertissement pour toutes les variables" eq "$(grep -c "ACMEFRAG_INTEL_THRESHOLD_MO" <<< "$ue")" 1
+check "env 4.x : valeur jamais lue" grep -qx 'INTEL_THRESHOLD_MO=4096  # default' <<< "$ue"
+check "env 4.x : avertissement visible malgré -q" bash -c "INTEL_THRESHOLD_MO=999 '$ROOT/AcmeFrag.sh' --print-config -q 2>&1 >/dev/null | grep -q ACMEFRAG_INTEL_THRESHOLD_MO"
+ue=$(HOME=/h TMPDIR=/t LANG=C "$ROOT/AcmeFrag.sh" --print-config 2>&1)
+check "env 4.x : variables système (LANG, HOME, TMPDIR) : aucun avertissement" eq "$(grep -c "ACMEFRAG_" <<< "$ue")" 0
+ue=$(ACMEFRAG_INTEL_THRESHOLD_MO=999 "$ROOT/AcmeFrag.sh" --print-config 2>&1)
+check "env 4.x : variable préfixée : aucun avertissement" eq "$(grep -c "n.est plus lue" <<< "$ue")" 0
+DRY_RUN=true "$ROOT/AcmeFrag.sh" --print-config >"$CF/dr.out" 2>"$CF/dr.err"; dr_rc=$?
+check "DRY_RUN=true dans l'environnement : refus code 2" eq "$dr_rc" 2
+check "DRY_RUN=true : message qui renvoie à --dry-run" grep -q -- '--dry-run' "$CF/dr.err"
+check "DRY_RUN=true : rien n'est lancé (pas de sortie)" test ! -s "$CF/dr.out"
+DRY_RUN=TRUE "$ROOT/AcmeFrag.sh" --print-config >/dev/null 2>&1; dr_rc=$?
+check "DRY_RUN=TRUE (casse ignorée comme en 4.x) : refus code 2" eq "$dr_rc" 2
+DRY_RUN=false "$ROOT/AcmeFrag.sh" --print-config >/dev/null 2>&1; dr_rc=$?
+check "DRY_RUN=false : pas de refus" eq "$dr_rc" 0
+DRY_RUN='' "$ROOT/AcmeFrag.sh" --print-config >/dev/null 2>&1; dr_rc=$?
+check "DRY_RUN vide : pas de refus" eq "$dr_rc" 0
 check "aucun source ni eval sur la configuration" bash -c "! grep -nE '^[^#]*(\beval\b|\bsource\b)' '$ROOT/lib/config.sh'"
 
 echo "parse_args"
@@ -895,6 +923,13 @@ check "validate_config : REPORT_DIR relatif toujours refusé" bash -c "source '$
 mkdir -p "$ROOT/reports"; touch "$ROOT/reports/ancien.csv"
 check "ancien dossier reports du code : un avertissement, rien supprimé" \
     bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; out=\$(XDG_STATE_HOME=/xdg resolve_state_paths 2>&1); [[ \$out == *\"$ROOT/reports n'est plus utilisé\"* && \$(grep -c . <<< \"\$out\") -eq 1 && -f '$ROOT/reports/ancien.csv' ]]"
+mkdir -p "$ROOT/reports/sante"; touch "$ROOT/reports/sante/serie.tsv"
+hs=$(XDG_STATE_HOME=/xdg bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; resolve_state_paths" 2>&1)
+check "ancien historique santé du défaut 4.x : avertissement qui le nomme et donne <état>/health" \
+    bash -c "grep -q \"$ROOT/reports/sante n.est plus lu.*/xdg/acmefrag/health\" <<< \"\$1\" && [[ -f '$ROOT/reports/sante/serie.tsv' ]]" _ "$hs"
+check "ancien historique santé du défaut 4.x : l'avertissement du dossier reports reste" eq "$(grep -c . <<< "$hs")" 2
+hs=$(XDG_STATE_HOME=/xdg ACMEFRAG_REPORT_DIR="$ROOT/reports" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; config_load; resolve_state_paths" 2>&1)
+check "historique santé : REPORT_DIR sur l'ancien défaut, un seul avertissement (pas de doublon)" eq "$(grep -c 'sante n.est plus lu' <<< "$hs")" 1
 rm -rf "$ROOT/reports"
 check "pas d'ancien dossier reports : aucun avertissement" eq "$(XDG_STATE_HOME=/xdg bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; resolve_state_paths" 2>&1)" ""
 check "repli /var/log/acmefrag : aucun avertissement à la console (cas normal d'une installation root)" \

@@ -72,6 +72,8 @@ warn_cfg_bad_line=%s:%s : ligne ignorée (attendu CLE=valeur)
 warn_cfg_unknown_key=%s:%s : clé inconnue ignorée : %s
 err_cfg_missing=Fichier de configuration introuvable ou illisible : %s
 warn_cfg_user_untrusted=%s ignoré : il n'est pas de confiance (propriétaire autre que root, ou que l'utilisateur sudo propriétaire d'AcmeFrag ; ou lien ; ou modifiable par un autre compte)
+err_legacy_dry_run=DRY_RUN n'est plus lu dans l'environnement : utilisez -n ou --dry-run (refus, pour qu'une simulation demandée ne devienne pas une vraie passe)
+warn_cfg_legacy_env=Variables d'environnement sans préfixe : elles ne sont plus lues (ancien nom -> remplaçant) : %s
 warn_cfg_legacy_etc=%s n'est plus lu : déplacez ses réglages (lignes CLE=valeur) dans %s
 warn_cfg_localconf=%s n'est plus lu : déplacez ses réglages (lignes CLE=valeur) dans %s
 err_cfg_uint=%s doit être un entier positif (valeur : '%s')

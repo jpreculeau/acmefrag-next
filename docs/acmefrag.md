@@ -385,7 +385,13 @@ user file may be skipped (not trusted) and `/etc/acmefrag/acmefrag.conf` (mode
 root will apply; without root, a note on standard error reminds you of it. `sudo` usually clears environment variables.
 The `local.conf` that used to sit next to the script and the 4.x system file
 `/etc/acmefrag.conf` are no longer read (a warning gives the new path; a root cron
-that relied on the old file runs with the defaults until its settings are moved). For tests only: `ACMEFRAG_SYSTEM_CONF` and
+that relied on the old file runs with the defaults until its settings are moved).
+The unprefixed environment variables of 4.x (`INTEL_THRESHOLD_MO`, `SMART_BAD_SECTOR_THRESHOLD`,
+`DRY_RUN`, `FORCE_SSD`, `FORCE_HEALTH`, and so on: every 4.x setting and run option) are no longer
+read, even by a root cron. If any is set in the environment, a warning names it and its
+replacement (`ACMEFRAG_<KEY>`, a key of the configuration file, or the option), and stays visible
+with `-q`. `DRY_RUN` set to anything but `false` is refused with exit code 2: use `-n` or
+`--dry-run`, so that a simulation you asked for never turns into a real run. For tests only: `ACMEFRAG_SYSTEM_CONF` and
 `ACMEFRAG_USER_CONF` replace the two paths, `ACMEFRAG_LEGACY_SYSTEM_CONF` the
 old `/etc/acmefrag.conf` checked for the warning, `ACMEFRAG_STATE_DIR` replaces the
 state directory (the trust checks still apply), `ACMEFRAG_TEST_BASH_VERSION`
@@ -437,8 +443,9 @@ only: no file or variable sets them.
 
 Directories are created with mode `0700`. The old `reports/` directory next to
 the code is no longer used (neither migrated nor deleted: a warning mentions
-it). A health history left in `REPORT_DIR/sante/` is not read either (a warning
-says so; the SMART guard starts from scratch: move the `.tsv` files to
+it). A health history left in `REPORT_DIR/sante/`, or in the 4.x default place
+`<code directory>/reports/sante/`, is not read either (a warning names the
+directory; the SMART guard starts from scratch: move the `.tsv` files to
 `<state>/health/` to keep it).
 
 ## Console, log and CSV report
@@ -540,6 +547,13 @@ sudo make it       # integration tests (loop images, no real disk touched; IT_TM
 - **"/etc/acmefrag.conf is no longer read"**: the 4.x system file is ignored and
   the run uses the defaults. Copy its `KEY=value` lines to
   `/etc/acmefrag/acmefrag.conf` (mode `0600`), then remove the old file.
+- **"Unprefixed environment variables are no longer read"**: a 4.x cron line such
+  as `SMART_BAD_SECTOR_THRESHOLD=20` or `FORCE_SSD=true` has no effect any more. Rewrite it as
+  `ACMEFRAG_SMART_BAD_SECTOR_THRESHOLD=20`, put the key in the configuration file, or use the
+  option (`--force-ssd`, `--force-health`).
+- **"DRY_RUN is no longer read from the environment"** (exit code 2): replace `DRY_RUN=true`
+  by `-n` or `--dry-run` on the command line; the run was refused so that it does not
+  become a real one.
 - **"Disk type unknown"**: the kernel does not say whether the disk is rotational
   (`lsblk -o NAME,ROTA`). Use `--force-ssd` if you are sure it is a hard disk.
 - **"Refused: ... can be modified by another account"**: see

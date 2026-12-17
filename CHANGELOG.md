@@ -15,7 +15,9 @@ First release of this repository. See the [README](README.md) and the
   `local.conf` next to the script is no longer read (a warning gives the new
   path), and neither is the 4.x system file `/etc/acmefrag.conf` (a warning names
   `/etc/acmefrag/acmefrag.conf`). Precedence: defaults, system file, user file, `ACMEFRAG_<KEY>`
-  environment variables, options; unprefixed variables are ignored. Booleans
+  environment variables, options; unprefixed variables are no longer read (a warning names
+  each one set in the environment and its replacement; `DRY_RUN` set to anything but `false`
+  is refused with exit code 2, use `-n`/`--dry-run`). Booleans
   accept `true|false|yes|no|1|0`. A list is one line, space-separated, with no
   glob expansion (so no spaces inside an item).
 - **Logs, reports, health history and the lock have moved out of the code
@@ -32,8 +34,9 @@ First release of this repository. See the [README](README.md) and the
   `/tmp`); exit code 4 is unchanged. Directories are created with mode `0700`.
   The old `reports/` directory and the old per-day logs are neither migrated nor
   deleted (a warning mentions `reports/` while it exists), and an old health
-  history is not read any more (a warning says so and gives the new location: the
-  SMART guard starts from scratch; move the `.tsv` files to keep it).
+  history is not read any more, whether it is in `REPORT_DIR/sante/` or in the 4.x
+  default place `reports/sante/` next to the code (a warning says so and gives the
+  new location: the SMART guard starts from scratch; move the `.tsv` files to keep it).
 - **Exit codes renumbered.** Common codes: `0` OK, `1` error, `2` usage, `3`
   missing dependency, `4` lock, `5` partial success, `8` unsafe installation,
   `130`, `143`. Tool-specific codes moved: security refusal becomes `10`, stop by

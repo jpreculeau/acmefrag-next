@@ -206,6 +206,63 @@ config_user_file() {
     fi
 }
 
+# EN: Unprefixed environment variables of 4.x. 4.1.2 read every setting (and the three
+#     run options) from the environment when started directly as root; 5.0 reads only
+#     ACMEFRAG_<KEY>. The list is that of the `: "${NAME:=default}"` lines of the 4.1.2
+#     config.sh (plus SCAN_EXCLUDES) and is frozen: no 5.0 key is added to it, and
+#     generic system variables (LANG, PATH, HOME, TMPDIR...) are not in it.
+#     config_legacy_env_scan (before the defaults overwrite the values) records the
+#     exported, non-empty ones and refuses DRY_RUN: a requested simulation must never
+#     become a real run. config_legacy_env_warn tells about the others, once.
+# FR: Variables d'environnement sans préfixe de 4.x. 4.1.2 lisait tous les réglages (et
+#     les trois options d'exécution) dans l'environnement quand il était lancé
+#     directement en root ; 5.0 ne lit que ACMEFRAG_<CLE>. La liste est celle des
+#     lignes `: "${NOM:=défaut}"` du config.sh de 4.1.2 (plus SCAN_EXCLUDES), figée :
+#     aucune clé de 5.0 n'y est ajoutée, et les variables système courantes (LANG,
+#     PATH, HOME, TMPDIR...) n'y sont pas. config_legacy_env_scan (avant que les
+#     défauts n'écrasent les valeurs) note celles qui sont exportées et non vides, et
+#     refuse DRY_RUN : une simulation demandée ne doit jamais devenir une vraie passe.
+#     config_legacy_env_warn avertit pour les autres, une fois.
+CONFIG_LEGACY_ENV_KEYS=(
+    DEFAULT_TARGET ALLOW_ROOT_FS INTEL_THRESHOLD_MO DEFAULT_MIN_EXTENTS DEFAULT_TOP_LIMIT
+    MIN_FILE_AGE_MIN GLOBAL_FSR_TIMEOUT_SEC SCAN_EXCLUDES REPORT_DIR REPORT_MAX_AGE_DAYS
+    ALLOW_SSD_DEFRAG QOS_ENABLE QOS_NICE QOS_IO_CLASS MONITOR_ENABLE MONITOR_INTERVAL_SEC
+    SMART_BAD_SECTOR_THRESHOLD SMART_BAD_SECTOR_DRIFT_THRESHOLD DISK_TEMP_THRESHOLD_C
+    SYSTEM_TEMP_THRESHOLD_C AUTO_STOP_ON_ALERT SMART_TEMP_ALERT_C SMART_GUARD_DAYS
+    DRY_RUN FORCE_SSD FORCE_HEALTH
+)
+CONFIG_LEGACY_ENV_FOUND=()
+config_legacy_env_scan() {
+    local k decl attrs
+    CONFIG_LEGACY_ENV_FOUND=()
+    for k in "${CONFIG_LEGACY_ENV_KEYS[@]}"; do
+        decl=$(declare -p "$k" 2>/dev/null) || continue
+        attrs="${decl#declare }"; attrs="${attrs%% *}"
+        [[ "$attrs" == -*x* && -n "${!k:-}" ]] || continue     # exported and non-empty / exportée et non vide
+        CONFIG_LEGACY_ENV_FOUND+=("$k")
+        # 4.1.2 accepted true|false in any case: anything else was an error there too
+        # 4.1.2 acceptait true|false, casse ignorée : le reste y était déjà une erreur
+        if [[ "$k" == DRY_RUN && "${!k,,}" != false ]]; then
+            die "$EXIT_USAGE" "$(t err_legacy_dry_run)"
+        fi
+    done
+    return 0
+}
+config_legacy_env_warn() {
+    local k repl list=""
+    (( ${#CONFIG_LEGACY_ENV_FOUND[@]} > 0 )) || return 0
+    for k in "${CONFIG_LEGACY_ENV_FOUND[@]}"; do
+        case "$k" in
+            DRY_RUN)      repl="--dry-run" ;;
+            FORCE_SSD)    repl="--force-ssd" ;;
+            FORCE_HEALTH) repl="--force-health" ;;
+            *)            repl="ACMEFRAG_${k}" ;;
+        esac
+        list+="${list:+, }${k} -> ${repl}"
+    done
+    _config_warn -s "$(t warn_cfg_legacy_env "$list")"
+}
+
 # EN: Load defaults, then files, then ACMEFRAG_<KEY> variables. The CLI layer
 #     is applied afterwards by config_set_cli. $1 = --config FILE (optional).
 # FR: Charge les défauts, les fichiers, puis les variables ACMEFRAG_<CLE>. La

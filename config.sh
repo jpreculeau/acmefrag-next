@@ -87,7 +87,7 @@ config_set_defaults() {
     # les ordonnanceurs BFQ/CFQ).
     QOS_ENABLE=true
     QOS_NICE=19
-    QOS_IO_CLASS=3                 # 3 = idle, 2 = best-effort (1, realtime, is refused / refusé)
+    QOS_IO_CLASS=3                 # 3 = idle, 2 = best-effort (1, temps réel, refusé)
 
     # --- Surveillance temps réel (SMART + températures) ----------------------------
     MONITOR_ENABLE=true

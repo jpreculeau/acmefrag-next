@@ -13,7 +13,14 @@ WORK=$(mktemp -d "${IT_TMPDIR:-/tmp}/acmefrag-it.XXXXXX")
 mkdir "$WORK/acmefrag"
 tar -C "$SOURCE" --exclude=./.git --exclude=./local.conf --exclude=./reports -cf - . | tar -C "$WORK/acmefrag" -xf -
 # Dossier d'état d'essai : root écrirait sinon dans /var/log/acmefrag
-export ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF=/nonexistent ACMEFRAG_STATE_DIR="$WORK/etat"
+export ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF=/nonexistent ACMEFRAG_LEGACY_SYSTEM_CONF=/nonexistent ACMEFRAG_STATE_DIR="$WORK/etat"
+# Variables d'environnement sans préfixe de 4.x : jamais héritées de la machine
+unset DEFAULT_TARGET ALLOW_ROOT_FS INTEL_THRESHOLD_MO DEFAULT_MIN_EXTENTS DEFAULT_TOP_LIMIT \
+    MIN_FILE_AGE_MIN GLOBAL_FSR_TIMEOUT_SEC SCAN_EXCLUDES REPORT_DIR REPORT_MAX_AGE_DAYS \
+    ALLOW_SSD_DEFRAG QOS_ENABLE QOS_NICE QOS_IO_CLASS MONITOR_ENABLE MONITOR_INTERVAL_SEC \
+    SMART_BAD_SECTOR_THRESHOLD SMART_BAD_SECTOR_DRIFT_THRESHOLD DISK_TEMP_THRESHOLD_C \
+    SYSTEM_TEMP_THRESHOLD_C AUTO_STOP_ON_ALERT SMART_TEMP_ALERT_C SMART_GUARD_DAYS \
+    DRY_RUN FORCE_SSD FORCE_HEALTH
 # Les contrôles ci-dessous lisent des messages français : langue imposée (AcmeFrag ne force plus LC_ALL).
 export LC_ALL=C.UTF-8
 ACME="$WORK/acmefrag/AcmeFrag.sh"

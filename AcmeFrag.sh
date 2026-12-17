@@ -255,9 +255,14 @@ resolve_state_paths() {
     if [[ -d "${ACMEFRAG_HOME}/reports" && "$REPORT_DIR" != "${ACMEFRAG_HOME}/reports" ]]; then
         _config_warn "$(t reports_old_unused "${ACMEFRAG_HOME}/reports" "${REPORT_DIR:-?}")"
     fi
-    if [[ -n "$REPORT_DIR" && -d "$REPORT_DIR/sante" ]]; then
-        _config_warn "$(t health_old_unused "$REPORT_DIR/sante" "${STATE_DIR}/health")"
-    fi
+    # Health history of 4.x: REPORT_DIR/sante, and the 4.x default location, <code>/reports/sante
+    # Historique santé de 4.x : REPORT_DIR/sante, et l'ancien défaut <code>/reports/sante
+    local d old_health=()
+    [[ -z "$REPORT_DIR" ]] || old_health+=("$REPORT_DIR/sante")
+    [[ "${old_health[0]:-}" == "${ACMEFRAG_HOME}/reports/sante" ]] || old_health+=("${ACMEFRAG_HOME}/reports/sante")
+    for d in "${old_health[@]}"; do
+        [[ ! -d "$d" ]] || _config_warn "$(t health_old_unused "$d" "${STATE_DIR}/health")"
+    done
     return 0
 }
 
@@ -641,6 +646,7 @@ main() {
     local ORIGINAL_ARGS=("$@")
     parse_args "$@"
     [[ "$OUTPUT_FORMAT" != json ]] || OUT_FD=2     # la console passe sur stderr
+    config_legacy_env_scan     # avant load_modules : les défauts écraseraient les valeurs
     load_modules
     # Avertissements une seule fois : pas avant la relance par sudo
     # (jamais héritée de l'environnement : remise à zéro puis décision)
@@ -651,6 +657,7 @@ main() {
         CONFIG_QUIET=1
         trap config_flush_warnings EXIT   # sortie avant la relance : tampon affiché
     fi
+    config_legacy_env_warn
     config_load "$CLI_CONFIG"
     apply_cli_overrides
     resolve_state_paths

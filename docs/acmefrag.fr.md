@@ -399,7 +399,15 @@ sur la sortie d'erreur le rappelle. `sudo` efface en
 général les variables d'environnement. L'ancien `local.conf` voisin du script et l'ancien fichier système 4.x
 `/etc/acmefrag.conf` ne sont plus lus (un avertissement indique le nouveau chemin ;
 un cron root qui s'appuyait sur l'ancien fichier tourne avec les défauts tant que
-ses réglages ne sont pas déplacés). Pour les tests uniquement :
+ses réglages ne sont pas déplacés).
+Les variables d'environnement sans préfixe de 4.x (`INTEL_THRESHOLD_MO`,
+`SMART_BAD_SECTOR_THRESHOLD`, `DRY_RUN`, `FORCE_SSD`, `FORCE_HEALTH`, etc. : tous les
+réglages et options d'exécution de 4.x) ne sont plus lues, même par un cron root. Si l'une
+est présente dans l'environnement, un avertissement la nomme avec son remplaçant
+(`ACMEFRAG_<CLE>`, une clé du fichier de configuration, ou l'option) et reste visible avec
+`-q`. `DRY_RUN` à une valeur autre que `false` est refusé avec le code 2 : utilisez `-n`
+ou `--dry-run`, pour qu'une simulation demandée ne devienne jamais une vraie passe.
+Pour les tests uniquement :
 `ACMEFRAG_SYSTEM_CONF` et `ACMEFRAG_USER_CONF` remplacent les deux chemins, `ACMEFRAG_LEGACY_SYSTEM_CONF` l'ancien
 `/etc/acmefrag.conf` contrôlé pour l'avertissement,
 `ACMEFRAG_STATE_DIR` le dossier d'état (les contrôles de confiance s'y appliquent
@@ -452,7 +460,8 @@ que sur la ligne de commande : aucun fichier ni variable ne les règle.
 
 Les dossiers sont créés en `0700`. L'ancien dossier `reports/` du code n'est plus
 utilisé (ni migré, ni supprimé : un avertissement le signale). Un ancien historique
-`REPORT_DIR/sante/` n'est pas repris non plus (avertissement ; le garde-fou SMART
+`REPORT_DIR/sante/`, ou à l'emplacement par défaut de 4.x
+`<dossier du code>/reports/sante/`, n'est pas repris non plus (un avertissement nomme le dossier ; le garde-fou SMART
 repart de zéro : déplacez les `.tsv` vers `<état>/health/` pour le garder).
 
 ## Console, journal et rapport CSV
@@ -554,6 +563,13 @@ sudo make it       # tests d'intégration (images loop, aucun disque réel touch
 - **« est sur le système de fichiers racine »** : le disque n'est pas monté
   (`findmnt /srv/data`), ou la cible est un bind mount de la racine. C'est voulu : on
   ne défragmente pas le disque système par erreur.
+- **« Variables d'environnement sans préfixe : elles ne sont plus lues »** : une ligne de
+  cron de 4.x comme `SMART_BAD_SECTOR_THRESHOLD=20` ou `FORCE_SSD=true` n'a plus d'effet.
+  Réécrivez-la `ACMEFRAG_SMART_BAD_SECTOR_THRESHOLD=20`, mettez la clé dans le fichier de
+  configuration, ou utilisez l'option (`--force-ssd`, `--force-health`).
+- **« DRY_RUN n'est plus lu dans l'environnement »** (code 2) : remplacez `DRY_RUN=true`
+  par `-n` ou `--dry-run` en ligne de commande ; la passe a été refusée pour ne pas
+  devenir une vraie.
 - **« /etc/acmefrag.conf n'est plus lu »** : l'ancien fichier système 4.x est
   ignoré et le passage utilise les défauts. Copiez ses lignes `CLE=valeur` dans
   `/etc/acmefrag/acmefrag.conf` (mode `0600`), puis supprimez l'ancien fichier.
