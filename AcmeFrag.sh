@@ -111,8 +111,8 @@ UTILISATION
     acmefrag [DOSSIER] [OPTIONS]
 
     DOSSIER                 Dossier à traiter (dans un montage XFS/EXT4).
-                            Sans argument : DEFAULT_TARGET (local.conf ou
-                            /etc/acmefrag.conf) ; à défaut, choix interactif.
+                            Sans argument : DEFAULT_TARGET (fichier de
+                            configuration) ; à défaut, choix interactif.
 
 MODES
     --auto                  Scan + défragmentation des N premiers fichiers
@@ -132,6 +132,8 @@ OPTIONS
         --force-sante       Défragmente malgré une mauvaise santé SMART (déconseillé)
         --no-monitor        Désactive la surveillance SMART / température
         --no-qos            Ne pas brider CPU/E-S (déconseillé pendant que le disque est occupé)
+        --config FICHIER    Lit uniquement ce fichier (remplace /etc et le fichier utilisateur)
+        --print-config      Affiche chaque réglage et son origine, puis sort
     -h, --help, --aide      Cette aide
     -V, --version           Version
 
@@ -142,10 +144,12 @@ EXEMPLES
     acmefrag /srv/data --sante             # santé du disque (cron, orchestrateur)
 
 CONFIGURATION
-    config.sh (défauts documentés), surchargés par /etc/acmefrag.conf puis
-    local.conf à côté du script. Rapports et journaux : REPORT_DIR
-    (défaut : ${ACMEFRAG_HOME}/reports). Les variables d'environnement ne
-    servent que si AcmeFrag est lancé directement en root (sudo les efface).
+    Lignes CLE=valeur (jamais sourcées), priorité croissante : défauts
+    (config.sh), /etc/acmefrag/acmefrag.conf, fichier de l'utilisateur
+    (\${XDG_CONFIG_HOME:-~/.config}/acmefrag/acmefrag.conf ; celui de
+    SUDO_USER sous sudo), variables ACMEFRAG_<CLE>, options. Rapports et
+    journaux : REPORT_DIR (défaut : ${ACMEFRAG_HOME}/reports). sudo efface en
+    général les variables d'environnement. L'ancien local.conf n'est plus lu.
 
 SÉCURITÉS
     Refus si : cible sur le FS racine (bind mount compris), FS non XFS/EXT4,
@@ -178,7 +182,7 @@ EOF
 # ==============================================================================
 CLI_TARGET="" CLI_MODE="" CLI_SEUIL="" CLI_TOP="" CLI_MIN_EXT=""
 CLI_DRY_RUN="" CLI_FORCE_SSD="" CLI_NO_MONITOR="" CLI_NO_QOS=""
-CLI_HEALTH="" CLI_FORCE_HEALTH=""
+CLI_HEALTH="" CLI_FORCE_HEALTH="" CLI_CONFIG="" CLI_PRINT_CONFIG=""
 
 _need_uint() {  # $1 = option, $2 = valeur
     is_uint "${2:-}" || die "$EXIT_USAGE" "$1 attend un entier (reçu : '${2:-}')"
@@ -197,6 +201,9 @@ parse_args() {
             --force-sante)      CLI_FORCE_HEALTH=true ;;
             --no-monitor)       CLI_NO_MONITOR=true ;;
             --no-qos)           CLI_NO_QOS=true ;;
+            --config)           [[ -n "${2:-}" ]] || die "$EXIT_USAGE" "--config attend un fichier"
+                                CLI_CONFIG="$2"; shift ;;
+            --print-config)     CLI_PRINT_CONFIG=true ;;
             -s|--seuil)         _need_uint "$1" "${2:-}"; CLI_SEUIL="$2"; shift ;;
             -n|--top)           _need_uint "$1" "${2:-}"; CLI_TOP="$2"; shift ;;
             -e|--min-extents)   _need_uint "$1" "${2:-}"; CLI_MIN_EXT="$2"; shift ;;
@@ -215,14 +222,14 @@ parse_args() {
 
 # Les options CLI priment sur la configuration
 apply_cli_overrides() {
-    [[ -n "$CLI_SEUIL" ]]      && INTEL_THRESHOLD_MO="$CLI_SEUIL"
-    [[ -n "$CLI_TOP" ]]        && DEFAULT_TOP_LIMIT="$CLI_TOP"
-    [[ -n "$CLI_MIN_EXT" ]]    && DEFAULT_MIN_EXTENTS="$CLI_MIN_EXT"
+    [[ -n "$CLI_SEUIL" ]]      && config_set_cli INTEL_THRESHOLD_MO "$CLI_SEUIL"
+    [[ -n "$CLI_TOP" ]]        && config_set_cli DEFAULT_TOP_LIMIT "$CLI_TOP"
+    [[ -n "$CLI_MIN_EXT" ]]    && config_set_cli DEFAULT_MIN_EXTENTS "$CLI_MIN_EXT"
     [[ -n "$CLI_DRY_RUN" ]]    && DRY_RUN=true
     [[ -n "$CLI_FORCE_SSD" ]]  && FORCE_SSD=true
     [[ -n "$CLI_FORCE_HEALTH" ]] && FORCE_HEALTH=true
-    [[ -n "$CLI_NO_MONITOR" ]] && MONITOR_ENABLE=false
-    [[ -n "$CLI_NO_QOS" ]]     && QOS_ENABLE=false
+    [[ -n "$CLI_NO_MONITOR" ]] && config_set_cli MONITOR_ENABLE false
+    [[ -n "$CLI_NO_QOS" ]]     && config_set_cli QOS_ENABLE false
     return 0
 }
 
@@ -312,21 +319,20 @@ start_log() {
 load_modules() {
     local m f
     local -a files=("${ACMEFRAG_HOME}/config.sh" "${ACMEFRAG_HOME}"/lib/*.sh)
-    # Configuration sourcée par config.sh, si elle existe
-    for f in "${ACMEFRAG_SYSTEM_CONF:-/etc/acmefrag.conf}" "${ACMEFRAG_HOME}/local.conf"; do
-        [[ -e "$f" ]] && files+=("$f")
-    done
+    # Les fichiers de configuration ne sont jamais sourcés : lib/config.sh les
+    # lit (et contrôle leur confiance en root, code 8).
     for f in "${files[@]}"; do
         root_may_use "$f" || die "$EXIT_UNTRUSTED" \
             "Refus : $f $UNTRUSTED_WHY (voir README, « Sécurité »)."
     done
     # shellcheck source=config.sh
     source "${ACMEFRAG_HOME}/config.sh"
-    for m in security_checks disk_health security_monitor scan_functions defrag_functions \
+    for m in config security_checks disk_health security_monitor scan_functions defrag_functions \
              display_functions maintenance_functions; do
         # shellcheck source=/dev/null
         source "${ACMEFRAG_HOME}/lib/${m}.sh"
     done
+    config_set_defaults
 }
 
 # --sante : mesure courte, sans verrou ni journal (compatible avec une
@@ -355,7 +361,7 @@ resolve_target() {
     if [[ -z "$CLI_TARGET" ]] \
        && [[ -z "$target" || ! -d "$target" || "$(fs_devno "$target")" == "$(fs_devno /)" ]]; then
         [[ "$mode" == interactive ]] || die "$EXIT_USAGE" \
-            "Aucune cible : passez un DOSSIER ou définissez DEFAULT_TARGET dans local.conf (voir --help)"
+            "Aucune cible : passez un DOSSIER ou définissez DEFAULT_TARGET dans la configuration (voir --help)"
         [[ -n "$target" ]] && warn "Cible par défaut indisponible : $target" >&2
         target=$(prompt_target_directory) || exit "$EXIT_USAGE"
     fi
@@ -387,15 +393,17 @@ main() {
     local ORIGINAL_ARGS=("$@")
     parse_args "$@"
     load_modules
+    config_load "$CLI_CONFIG"
     apply_cli_overrides
     validate_config || die "$EXIT_USAGE" "Configuration invalide"
+    if [[ -n "$CLI_PRINT_CONFIG" ]]; then config_print; exit "$EXIT_OK"; fi
 
     # Échouer tôt (avant sudo) si le mode auto n'a aucune cible ; sauf si la
     # configuration système, illisible avant sudo (0600), peut en définir une
-    local sysconf="${ACMEFRAG_SYSTEM_CONF:-/etc/acmefrag.conf}"
-    if [[ -z "$CLI_TARGET" && -z "$DEFAULT_TARGET" ]] && ! [[ -e "$sysconf" && ! -r "$sysconf" ]] \
+    local sysconf="${ACMEFRAG_SYSTEM_CONF:-/etc/acmefrag/acmefrag.conf}"
+    if [[ -z "$CLI_TARGET" && -z "$DEFAULT_TARGET" ]] && ! [[ -z "$CLI_CONFIG" && -e "$sysconf" && ! -r "$sysconf" ]] \
        && [[ -n "$CLI_HEALTH" || "$(resolve_mode)" == auto ]]; then
-        die "$EXIT_USAGE" "Aucune cible : passez un DOSSIER ou définissez DEFAULT_TARGET dans local.conf (voir --help)"
+        die "$EXIT_USAGE" "Aucune cible : passez un DOSSIER ou définissez DEFAULT_TARGET dans la configuration (voir --help)"
     fi
     ensure_root "${ORIGINAL_ARGS[@]}"
     apply_qos "${ORIGINAL_ARGS[@]}"

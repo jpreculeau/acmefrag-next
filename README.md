@@ -57,7 +57,7 @@ sudo chown -R root:root /usr/local/lib/acmefrag && sudo chmod -R go-w /usr/local
 sudo ln -sf /usr/local/lib/acmefrag/AcmeFrag.sh /usr/local/bin/acmefrag
 ```
 
-Les rapports sont alors dans `/usr/local/lib/acmefrag/reports` (ou `REPORT_DIR` dans `/etc/acmefrag.conf`, par exemple `/var/lib/acmefrag`) : ils doivent appartenir à root, l'utilisateur sudo n'étant plus de confiance.
+Les rapports sont alors dans `/usr/local/lib/acmefrag/reports` (ou `REPORT_DIR` dans `/etc/acmefrag/acmefrag.conf`, par exemple `/var/lib/acmefrag`) : ils doivent appartenir à root, l'utilisateur sudo n'étant plus de confiance.
 
 Limite connue : un compte qui peut écrire dans la cible (un autre processus) peut encore remplacer un fichier par un lien symbolique dans l'instant qui sépare le dernier contrôle du lancement de `xfs_fsr` ou `e4defrag`. Ces outils ne modifient pas le contenu des fichiers qu'ils traitent.
 
@@ -142,14 +142,18 @@ Codes de sortie : `0` OK · `1` erreur · `2` usage · `3` refus de sécurité �
 
 ## ⚙️ Configuration
 
-Les défauts sont documentés dans [`config.sh`](config.sh). **Ne le modifiez pas** : créez plutôt `local.conf` à côté du script (ignoré par git) ou `/etc/acmefrag.conf` :
+Les défauts sont documentés dans [`config.sh`](config.sh). **Ne le modifiez pas** : écrivez vos réglages en lignes `CLE=valeur` (jamais sourcées : pas de `$(…)`, pas de variables ; une liste s'écrit sur une ligne, séparée par des espaces) dans `/etc/acmefrag/acmefrag.conf` (système) ou `${XDG_CONFIG_HOME:-~/.config}/acmefrag/acmefrag.conf` (utilisateur ; sous `sudo`, celui de `SUDO_USER`) :
 
 ```bash
-# local.conf
+# ~/.config/acmefrag/acmefrag.conf
 DEFAULT_TARGET=/srv/data
 INTEL_THRESHOLD_MO=2048
 SMART_BAD_SECTOR_THRESHOLD=20
+SCAN_EXCLUDES=*.tmp *.part
+QOS_ENABLE=no            # true|false|yes|no|1|0
 ```
+
+Une clé inconnue ou une ligne mal formée donne un avertissement avec le fichier et le numéro de ligne ; en cas de doublon, la dernière occurrence l'emporte. `acmefrag --print-config` affiche chaque réglage et son origine (`default`, `/etc`, `user`, `env`, `cli`, `--config`).
 
 | Variable | Défaut | Rôle |
 |---|---|---|
@@ -168,7 +172,7 @@ SMART_BAD_SECTOR_THRESHOLD=20
 | `SMART_GUARD_DAYS` | `30` | Garde-fou (1 à 3650) : période sur laquelle une hausse des secteurs réalloués bloque la défragmentation |
 | `ALLOW_SSD_DEFRAG` / `ALLOW_ROOT_FS` | `false` | Garde-fous |
 
-Priorité : options CLI > `local.conf` > `/etc/acmefrag.conf` (autre chemin : `ACMEFRAG_SYSTEM_CONF`) > variables d'environnement > défauts. Les variables d'environnement ne servent que si AcmeFrag est lancé directement en root : `sudo` les efface.
+Priorité, de la plus faible à la plus forte : défauts < `/etc/acmefrag/acmefrag.conf` < fichier utilisateur < variables d'environnement `ACMEFRAG_<CLE>` (ex. `ACMEFRAG_DEFAULT_TARGET`) < options. `--config FICHIER` remplace les deux fichiers. L'ancien `local.conf` voisin du script n'est plus lu (un avertissement indique le nouveau chemin). Les variables d'environnement sont en général effacées par `sudo`. En root, un fichier de configuration modifiable par un autre compte est refusé (code 8). Pour les tests uniquement : `ACMEFRAG_SYSTEM_CONF` et `ACMEFRAG_USER_CONF` remplacent les deux chemins.
 
 ---
 

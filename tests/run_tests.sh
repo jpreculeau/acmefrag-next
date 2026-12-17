@@ -3,12 +3,12 @@
 set -uo pipefail
 
 SOURCE="$(cd "$(dirname "$0")/.." && pwd)"
-# Copie du dépôt sans local.conf ni rapports, /etc/acmefrag.conf ignoré : un test
+# Copie du dépôt sans local.conf ni rapports, configuration système et utilisateur ignorées : un test
 # qui lance AcmeFrag ne doit jamais viser le vrai DEFAULT_TARGET de la machine.
 ROOT=$(mktemp -d)
 trap 'rm -rf "$ROOT"' EXIT
 tar -C "$SOURCE" --exclude=./.git --exclude=./local.conf --exclude=./reports -cf - . | tar -C "$ROOT" -xf -
-export ACMEFRAG_SYSTEM_CONF=/nonexistent LC_ALL=C.UTF-8
+export ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF=/nonexistent LC_ALL=C.UTF-8
 # Faux sudo en tête du PATH : un lancement qui atteindrait `exec sudo` ne doit
 # jamais devenir root (sudo effacerait ACMEFRAG_SYSTEM_CONF). Appels notés.
 SUDO_LOG="$ROOT/.faux-sudo/appels"; mkdir -p "$ROOT/.faux-sudo"; : > "$SUDO_LOG"
@@ -50,10 +50,83 @@ INTEL_THRESHOLD_MO=4096
 
 echo "validate_config"
 check "config par défaut valide" validate_config
-check "seuil non numérique refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT' INTEL_THRESHOLD_MO=abc; source '$ROOT/config.sh'; ! validate_config 2>/dev/null"
-check "booléen normalisé (TRUE -> true)" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT' DRY_RUN=TRUE; source '$ROOT/config.sh'; validate_config && [[ \$DRY_RUN == true ]]"
-check "REPORT_DIR relatif refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT' REPORT_DIR=reports; source '$ROOT/config.sh'; ! validate_config 2>/dev/null"
-check "min-extents < 2 refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT' DEFAULT_MIN_EXTENTS=1; source '$ROOT/config.sh'; ! validate_config 2>/dev/null"
+check "seuil non numérique refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; INTEL_THRESHOLD_MO=abc; ! validate_config 2>/dev/null"
+check "booléen normalisé (TRUE -> true)" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; DRY_RUN=TRUE; validate_config && [[ \$DRY_RUN == true ]]"
+check "REPORT_DIR relatif refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; REPORT_DIR=reports; ! validate_config 2>/dev/null"
+check "min-extents < 2 refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; DEFAULT_MIN_EXTENTS=1; ! validate_config 2>/dev/null"
+
+echo "configuration (lecteur CLE=valeur)"
+CF="$ROOT/.cfg"; mkdir -p "$CF"
+# Valeur d'une clé après config_load ; l'environnement du test fixe les fichiers
+cfgval() ( config_load "${@:2}" 2>/dev/null; printf '%s' "${!1}" )
+# shellcheck disable=SC2016  # valeurs hostiles littérales
+printf '%s\n' 'DEFAULT_TARGET=$(touch '"$CF"'/PWNED)' 'SCAN_EXCLUDES=`touch '"$CF"'/PWNED2`' \
+    'REPORT_DIR=/x;touch '"$CF"'/PWNED3' > "$CF/hostile.conf"
+( cd "$CF" && config_load "$CF/hostile.conf" ) >/dev/null 2>&1
+check "config_hostile_value_not_executed : aucun fichier créé" bash -c "! ls '$CF'/PWNED* >/dev/null 2>&1"
+check "config_hostile_value_not_executed : valeur prise littéralement" \
+    eq "$(cfgval DEFAULT_TARGET "$CF/hostile.conf")" "\$(touch $CF/PWNED)"
+printf 'DEFAULT_MIN_EXTENTS=3\nDEFAULT_TOP_LIMIT=7\nINTEL_THRESHOLD_MO=100\n' > "$CF/sys.conf"
+printf 'DEFAULT_TOP_LIMIT=8\nINTEL_THRESHOLD_MO=200\n' > "$CF/user.conf"
+export_files() { ACMEFRAG_SYSTEM_CONF="$CF/sys.conf" ACMEFRAG_USER_CONF="$CF/user.conf" "$@"; }
+check "config_precedence : /etc sur défaut" eq "$(export_files cfgval DEFAULT_MIN_EXTENTS)" 3
+check "config_precedence : fichier utilisateur sur /etc" eq "$(export_files cfgval DEFAULT_TOP_LIMIT)" 8
+check "config_precedence : environnement sur fichiers" \
+    eq "$(ACMEFRAG_INTEL_THRESHOLD_MO=300 export_files cfgval INTEL_THRESHOLD_MO)" 300
+check "config_precedence : CLI sur environnement" \
+    eq "$( ( ACMEFRAG_INTEL_THRESHOLD_MO=300 export_files config_load; CLI_SEUIL=400 apply_cli_overrides; echo "$INTEL_THRESHOLD_MO" ) 2>/dev/null )" 400
+check "config_precedence : ancienne variable sans préfixe ignorée" \
+    eq "$(INTEL_THRESHOLD_MO=999 cfgval INTEL_THRESHOLD_MO)" 4096
+printf 'X=1\nDEFAULT_TOP_LIMIT=5\nligne sans egal\n\n# note\nQOS_NICE=2\n' > "$CF/unk.conf"
+unk=$(config_load "$CF/unk.conf" 2>&1 >/dev/null)
+check "config_unknown_key_warns : fichier et ligne cités" grep -q "unk.conf:1 : clé inconnue ignorée : X" <<< "$unk"
+check "config_unknown_key_warns : ligne sans = signalée avec son numéro" grep -q "unk.conf:3 : ligne ignorée" <<< "$unk"
+check "config_unknown_key_warns : les clés valides sont gardées" eq "$(cfgval QOS_NICE "$CF/unk.conf")" 2
+printf 'SCAN_EXCLUDES=*.tmp *.part\n' > "$CF/list.conf"
+check "config_list_on_one_line : 2 éléments" eq "$( (config_load "$CF/list.conf"; echo "${#SCAN_EXCLUDES[@]}") 2>/dev/null )" 2
+touch "$CF/glob-a.tmp"
+check "config_list_on_one_line : pas d'expansion de glob" \
+    eq "$( (cd "$CF"; config_load "$CF/list.conf"; echo "${SCAN_EXCLUDES[0]}") 2>/dev/null )" '*.tmp'
+printf 'DEFAULT_TARGET="a b"\r\nREPORT_DIR='"'"'/x y'"'"'\r\nQOS_NICE=4\r\n' > "$CF/crlf.conf"
+check "config_crlf_and_quotes : guillemets doubles et CR" eq "$(cfgval DEFAULT_TARGET "$CF/crlf.conf")" "a b"
+check "config_crlf_and_quotes : guillemets simples" eq "$(cfgval REPORT_DIR "$CF/crlf.conf")" "/x y"
+check "config_crlf_and_quotes : valeur nue + CR" eq "$(cfgval QOS_NICE "$CF/crlf.conf")" 4
+printf 'QOS_NICE=1\nQOS_NICE=9\n' > "$CF/dup.conf"
+check "config_duplicate_last_wins" eq "$(cfgval QOS_NICE "$CF/dup.conf")" 9
+check "config_flag_replaces_files : --config ignore /etc et utilisateur" \
+    eq "$(export_files cfgval DEFAULT_MIN_EXTENTS "$CF/dup.conf")" 2
+check "config_flag_replaces_files : fichier absent -> code 2" \
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; (config_load '$CF/absent.conf') >/dev/null 2>&1; [[ \$? -eq 2 ]]"
+printf 'QOS_ENABLE=no\nALLOW_ROOT_FS=Yes\nAUTO_STOP_ON_ALERT=0\nMONITOR_ENABLE=1\n' > "$CF/bool.conf"
+check "booléens yes/no/1/0 normalisés" eq "$(for k in QOS_ENABLE ALLOW_ROOT_FS AUTO_STOP_ON_ALERT MONITOR_ENABLE; do cfgval $k "$CF/bool.conf"; done)" "falsetruefalsetrue"
+printf 'x=1\nQOS_ENABLE=maybe\n' > "$CF/badbool.conf"
+check "booléen invalide -> code 2, clé et fichier:ligne cités" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; out=\$(config_load '$CF/badbool.conf' 2>&1); rc=\$?; [[ \$rc -eq 2 ]] && grep -q 'badbool.conf:2 : QOS_ENABLE' <<< \"\$out\""
+check "environnement : booléen invalide -> code 2" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; ACMEFRAG_QOS_ENABLE=oui; (config_load) >/dev/null 2>&1; [[ \$? -eq 2 ]]"
+check "XDG_CONFIG_HOME désigne le fichier utilisateur" \
+    eq "$(ACMEFRAG_USER_CONF='' XDG_CONFIG_HOME=/xdg config_user_file)" /xdg/acmefrag/acmefrag.conf
+check "kv_parse_line : indépendant de la liste blanche" bash -c "source '$ROOT/lib/config.sh'; kv_parse_line '  ZZZ = \"v w\"  ' && [[ \$KV_KEY == ZZZ && \$KV_VALUE == 'v w' ]]"
+check "kv_parse_line : commentaire et ligne vide ignorés (1)" bash -c "source '$ROOT/lib/config.sh'; kv_parse_line '# a=b'; r1=\$?; kv_parse_line '   '; [[ \$r1 -eq 1 && \$? -eq 1 ]]"
+check "kv_parse_line : ligne sans = mal formée (2)" bash -c "source '$ROOT/lib/config.sh'; kv_parse_line 'abc'; [[ \$? -eq 2 ]]"
+echo "--print-config"
+printf 'DEFAULT_TARGET=/srv/data\nQOS_NICE=5\n' > "$CF/pc-user.conf"
+pc=$(ACMEFRAG_USER_CONF="$CF/pc-user.conf" ACMEFRAG_SYSTEM_CONF="$CF/sys.conf" ACMEFRAG_QOS_IO_CLASS=2 "$ROOT/AcmeFrag.sh" --print-config -s 7 2>&1); pc_rc=$?
+check "print_config_origin : code 0" eq "$pc_rc" 0
+check "print_config_origin : fichier utilisateur" grep -qx 'DEFAULT_TARGET=/srv/data  # user' <<< "$pc"
+check "print_config_origin : /etc" grep -qx 'DEFAULT_MIN_EXTENTS=3  # /etc' <<< "$pc"
+check "print_config_origin : défaut" grep -qx 'MIN_FILE_AGE_MIN=60  # default' <<< "$pc"
+check "print_config_origin : env" grep -qx 'QOS_IO_CLASS=2  # env' <<< "$pc"
+check "print_config_origin : cli" grep -qx 'INTEL_THRESHOLD_MO=7  # cli' <<< "$pc"
+check "print_config_origin : liste sur une ligne" grep -qx 'SCAN_EXCLUDES=\*.tmp \*.part \*.parts \*.crdownload  # default' <<< "$pc"
+check "print_config_origin : --config" bash -c "'$ROOT/AcmeFrag.sh' --print-config --config '$CF/dup.conf' 2>&1 | grep -qx 'QOS_NICE=9  # --config'"
+check "--print-config : --config absent -> code 2" bash -c "'$ROOT/AcmeFrag.sh' --print-config --config '$CF/absent.conf' >/dev/null 2>&1; [[ \$? -eq 2 ]]"
+check "--config sans argument -> code 2" bash -c "'$ROOT/AcmeFrag.sh' --config >/dev/null 2>&1; [[ \$? -eq 2 ]]"
+echo "ancien local.conf"
+printf 'DEFAULT_TARGET=/ne/doit/pas/etre/lu\n' > "$ROOT/local.conf"
+lc=$("$ROOT/AcmeFrag.sh" --print-config 2>&1)
+rm -f "$ROOT/local.conf"
+check "local.conf : avertissement d'une ligne avec le nouveau chemin" eq "$(grep -c 'local.conf n.est plus lu' <<< "$lc")" 1
+check "local.conf : jamais lu" grep -qx 'DEFAULT_TARGET=  # default' <<< "$lc"
+check "aucun source ni eval sur la configuration" bash -c "! grep -nE '^[^#]*(\beval\b|\bsource\b)' '$ROOT/lib/config.sh'"
 
 echo "parse_args"
 parse_args /mnt/X -s 0 --dry-run --auto -n 3
@@ -304,11 +377,11 @@ parse_args --sante /mnt/Y --force-sante
 check "--sante" eq "$CLI_HEALTH" true
 check "--force-sante" eq "$CLI_FORCE_HEALTH" true
 check "--sante sans cible ni DEFAULT_TARGET -> code 2" bash -c "DEFAULT_TARGET= '$ROOT/AcmeFrag.sh' --sante </dev/null >/dev/null 2>&1; [[ \$? -eq 2 ]]"
-check "SMART_GUARD_DAYS=3651 refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT' SMART_GUARD_DAYS=3651; source '$ROOT/config.sh'; ! validate_config 2>/dev/null"
-check "SMART_GUARD_DAYS=3650 accepté" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT' SMART_GUARD_DAYS=3650; source '$ROOT/config.sh'; validate_config"
-check "SMART_GUARD_DAYS=0 refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT' SMART_GUARD_DAYS=0; source '$ROOT/config.sh'; ! validate_config 2>/dev/null"
-check "SMART_GUARD_DAYS non numérique refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT' SMART_GUARD_DAYS=x; source '$ROOT/config.sh'; ! validate_config 2>/dev/null"
-check "SMART_TEMP_ALERT_C non numérique refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT' SMART_TEMP_ALERT_C=x; source '$ROOT/config.sh'; ! validate_config 2>/dev/null"
+check "SMART_GUARD_DAYS=3651 refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; SMART_GUARD_DAYS=3651; ! validate_config 2>/dev/null"
+check "SMART_GUARD_DAYS=3650 accepté" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; SMART_GUARD_DAYS=3650; validate_config"
+check "SMART_GUARD_DAYS=0 refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; SMART_GUARD_DAYS=0; ! validate_config 2>/dev/null"
+check "SMART_GUARD_DAYS non numérique refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; SMART_GUARD_DAYS=x; ! validate_config 2>/dev/null"
+check "SMART_TEMP_ALERT_C non numérique refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; SMART_TEMP_ALERT_C=x; ! validate_config 2>/dev/null"
 rm -rf "$REPORT_DIR"
 
 echo "garde-fous disque (montages et périphériques simulés)"
@@ -596,7 +669,7 @@ printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$SEC/find.log" > "$SEC/bin/find
 PATH="$SEC/bin:$PATH" SUDO_UID=$MOI bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; trusted_owner() { echo '0 0'; }; REPORT_DIR='$SEC/rep'; cleanup"
 check "chown : utilisateur sudo hors confiance (installation root) -> rien" eq "$(cat "$SEC/find.log")" ""
 rm -f "$SEC/bin/find"
-check "REPORT_DIR avec barre finale normalisé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT' REPORT_DIR=/x/rapports/; source '$ROOT/config.sh'; validate_config && [[ \$REPORT_DIR == /x/rapports ]]"
+check "REPORT_DIR avec barre finale normalisé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; REPORT_DIR=/x/rapports/; validate_config && [[ \$REPORT_DIR == /x/rapports ]]"
 check "dossier « sticky » de root comme ancêtre à compléter -> sûr" path_trusted /tmp 0 0 parent
 # Scan interrompu : aucun fichier temporaire laissé à côté du CSV
 mkdir -p "$SEC/scan" "$SEC/scanrep" "$SEC/bin2"

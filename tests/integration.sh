@@ -8,11 +8,11 @@ SOURCE="$(cd "$(dirname "$0")/.." && pwd)"
 (( EUID == 0 )) || { echo "root requis"; exit 1; }
 # IT_TMPDIR : dossier des images (éviter un /tmp en RAM sur petite machine)
 WORK=$(mktemp -d "${IT_TMPDIR:-/tmp}/acmefrag-it.XXXXXX")
-# Copie du dépôt sans local.conf ni rapports, /etc/acmefrag.conf ignoré (comme
+# Copie du dépôt sans local.conf ni rapports, configuration système ignorée (comme
 # run_tests.sh) : la configuration de la machine primerait sur celle du test.
 mkdir "$WORK/acmefrag"
 tar -C "$SOURCE" --exclude=./.git --exclude=./local.conf --exclude=./reports -cf - . | tar -C "$WORK/acmefrag" -xf -
-export ACMEFRAG_SYSTEM_CONF=/nonexistent
+export ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF=/nonexistent
 ACME="$WORK/acmefrag/AcmeFrag.sh"
 PASS=0 FAIL=0
 MNT="" LOOP=""
@@ -42,7 +42,7 @@ make_fragmented() {
 }
 
 run_acme() {  # lance AcmeFrag comme le ferait cron : pas de TTY, pas de TERM
-    env -u TERM REPORT_DIR="$WORK/reports" MIN_FILE_AGE_MIN=60 \
+    env -u TERM ACMEFRAG_REPORT_DIR="$WORK/reports" ACMEFRAG_MIN_FILE_AGE_MIN=60 \
         "$ACME" "$@" < /dev/null > "$WORK/out.log" 2>&1
 }
 
@@ -99,15 +99,15 @@ test_fs() {
 
     # Menu interactif piloté par stdin : classement, bascule dry-run, TOP N, sélection, quitter
     rc=0
-    printf '4\nd\n1\n3\n1 2\nq\n' | env -u TERM REPORT_DIR="$WORK/reports" \
+    printf '4\nd\n1\n3\n1 2\nq\n' | env -u TERM ACMEFRAG_REPORT_DIR="$WORK/reports" \
         "$ACME" "$MNT" --interactive --no-monitor --force-ssd > "$WORK/menu.log" 2>&1 || rc=$?
     check "$fs : menu interactif -> code 0" test "$rc" -eq 0
     check "$fs : menu affiché et dry-run basculé" grep -q "Dry-run ACTIVÉ" "$WORK/menu.log"
 
     # Deux lancements successifs AVEC surveillance : le verrou doit être libéré à la sortie
     rc=0
-    env -u TERM REPORT_DIR="$WORK/reports" MONITOR_INTERVAL_SEC=30 "$ACME" "$MNT" --dry-run --auto --force-ssd </dev/null >/dev/null 2>&1 || rc=$?
-    env -u TERM REPORT_DIR="$WORK/reports" MONITOR_INTERVAL_SEC=30 "$ACME" "$MNT" --dry-run --auto --force-ssd </dev/null >/dev/null 2>&1 || rc=$?
+    env -u TERM ACMEFRAG_REPORT_DIR="$WORK/reports" ACMEFRAG_MONITOR_INTERVAL_SEC=30 "$ACME" "$MNT" --dry-run --auto --force-ssd </dev/null >/dev/null 2>&1 || rc=$?
+    env -u TERM ACMEFRAG_REPORT_DIR="$WORK/reports" ACMEFRAG_MONITOR_INTERVAL_SEC=30 "$ACME" "$MNT" --dry-run --auto --force-ssd </dev/null >/dev/null 2>&1 || rc=$?
     check "$fs : verrou libéré entre deux lancements surveillés" test "$rc" -ne 4
 
     # Verrou : une seconde instance doit refuser (code 4) ; il est pris sur le dossier
@@ -134,10 +134,10 @@ test_fs() {
     rc=0; run_acme "$MNT" --dry-run --no-monitor --force-ssd || rc=$?
     chmod o-w "$WORK/acmefrag/lib/common.sh"
     check "$fs : module modifiable par tous refusé (code 8)" test "$rc" -eq 8
-    echo 'DEFAULT_TARGET=/nulle-part' > "$WORK/acmefrag/local.conf"; chmod 666 "$WORK/acmefrag/local.conf"
-    rc=0; run_acme "$MNT" --dry-run --no-monitor --force-ssd || rc=$?
-    rm -f "$WORK/acmefrag/local.conf"
-    check "$fs : local.conf modifiable par tous refusé (code 8)" test "$rc" -eq 8
+    echo 'DEFAULT_TARGET=/nulle-part' > "$WORK/acmefrag.conf"; chmod 666 "$WORK/acmefrag.conf"
+    rc=0; run_acme "$MNT" --config "$WORK/acmefrag.conf" --dry-run --no-monitor --force-ssd || rc=$?
+    rm -f "$WORK/acmefrag.conf"
+    check "$fs : fichier de configuration modifiable par tous refusé (code 8)" test "$rc" -eq 8
     chmod o+w "$WORK/reports"
     rc=0; run_acme "$MNT" --dry-run --no-monitor --force-ssd || rc=$?
     rc2=0; run_acme "$MNT" --sante || rc2=$?
@@ -145,7 +145,7 @@ test_fs() {
     check "$fs : dossier de rapports modifiable par tous refusé (code 8)" test "$rc" -eq 8
     check "$fs : --sante : dossier de rapports modifiable par tous refusé (code 8)" test "$rc2" -eq 8
     mkdir -p "$WORK/ouvert"; chmod 777 "$WORK/ouvert"
-    rc=0; env -u TERM REPORT_DIR="$WORK/ouvert/x/reports" "$ACME" "$MNT" --dry-run --no-monitor --force-ssd </dev/null >/dev/null 2>&1 || rc=$?
+    rc=0; env -u TERM ACMEFRAG_REPORT_DIR="$WORK/ouvert/x/reports" "$ACME" "$MNT" --dry-run --no-monitor --force-ssd </dev/null >/dev/null 2>&1 || rc=$?
     check "$fs : ancêtre modifiable par tous : refusé (code 8), rien créé dessous" test "$rc" -eq 8 -a ! -e "$WORK/ouvert/x"
     rm -rf "$WORK/ouvert"
     # common.sh modifiable par tous : refusé AVANT d'être exécuté (il définit les contrôles)
@@ -158,7 +158,7 @@ test_fs() {
     if [[ -n "${SUDO_UID:-}" ]]; then   # lancé par sudo : rapports rendus à l'utilisateur
         # Clone neuf : dossier de rapports créé au nom de l'utilisateur sudo
         mkdir -p "$WORK/perso"; chown "$SUDO_UID" "$WORK/perso"
-        env -u TERM REPORT_DIR="$WORK/perso/reports" "$ACME" "$MNT" --dry-run --no-monitor --force-ssd </dev/null >/dev/null 2>&1 || true
+        env -u TERM ACMEFRAG_REPORT_DIR="$WORK/perso/reports" "$ACME" "$MNT" --dry-run --no-monitor --force-ssd </dev/null >/dev/null 2>&1 || true
         check "$fs : dossier de rapports neuf créé au nom de l'utilisateur sudo" \
             test "$(stat -c %u "$WORK/perso/reports" 2>/dev/null)" = "$SUDO_UID"
         check "$fs : rapport d'un dossier neuf rendu à l'utilisateur sudo" \
@@ -166,7 +166,7 @@ test_fs() {
         # Installation appartenant à root : l'utilisateur sudo n'est plus de confiance
         local own; own=$(stat -c %u:%g "$WORK/acmefrag")
         chown -R 0:0 "$WORK/acmefrag"
-        rc=0; env -u TERM REPORT_DIR="$WORK/perso/reports" "$ACME" "$MNT" --dry-run --no-monitor --force-ssd </dev/null >/dev/null 2>&1 || rc=$?
+        rc=0; env -u TERM ACMEFRAG_REPORT_DIR="$WORK/perso/reports" "$ACME" "$MNT" --dry-run --no-monitor --force-ssd </dev/null >/dev/null 2>&1 || rc=$?
         chown -R "$own" "$WORK/acmefrag"
         check "$fs : installation root + rapports de l'utilisateur sudo : refusé (code 8)" test "$rc" -eq 8
         rm -rf "$WORK/perso"
