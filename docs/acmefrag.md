@@ -130,6 +130,24 @@ links followed), so a `NOPASSWD` rule written for the link
 youruser ALL=(root) NOPASSWD: /usr/local/lib/acmefrag/AcmeFrag.sh
 ```
 
+This rule delegates the whole tool, without argument limits: the user can aim
+it at any mounted XFS or EXT4 filesystem that is not the root one, pass
+`--force-ssd`, `--force-health` and `--no-monitor`, and, with `-v`, see in the
+output the names of files they may not be allowed to read. Restricting the rule
+to fixed arguments does not work (`... AcmeFrag.sh --auto /srv/data`): the
+relaunch under `sudo` puts `--lang fr` or `--lang en` first, so the command
+line never matches. If you need to restrict it, point the rule at a small
+wrapper owned by root (not writable by others) that fixes the arguments:
+
+```
+#!/bin/sh
+# /usr/local/sbin/acmefrag-data (root:root, mode 0755)
+exec /usr/local/lib/acmefrag/AcmeFrag.sh --lang en --auto /srv/data
+
+# /etc/sudoers.d/acmefrag
+youruser ALL=(root) NOPASSWD: /usr/local/sbin/acmefrag-data
+```
+
 **ACLs.** The trust check looks at the owner, the group and the mode bits.
 POSIX ACLs (`getfacl`) are not evaluated: a file owned by root that carries an
 extended ACL giving write access to another account passes the check. Only the
@@ -144,6 +162,12 @@ root); otherwise the caller's `PATH` is kept and `/usr/local/sbin`, `/usr/sbin`
 and `/sbin` are added at the end when missing. `filefrag`, `xfs_fsr`, `e4defrag`,
 `smartctl`, `xfs_db` and `e2freefrag` live there on Debian, and the `PATH` of a
 root crontab is only `/usr/bin:/bin`.
+
+Limit: because the root `PATH` is fixed, a tool installed outside these
+directories (NixOS or Guix, `/opt`, a custom prefix) is not found when AcmeFrag
+runs as root: the run stops with exit code `3`. Workaround: add a symbolic link to
+the tool in `/usr/local/sbin`, for example
+`ln -s /opt/xfsprogs/sbin/xfs_fsr /usr/local/sbin/xfs_fsr`.
 
 Known limit: an account that can write into the target (another process) can
 still replace a file by a symbolic link in the instant between the last check
@@ -213,7 +237,7 @@ Under `sudo`, the language resolved in the user's process is passed on as
 `--lang`. Messages live in `locale/fr.msg` and `locale/en.msg` (`key=format`
 lines, never sourced); help is in `locale/help.fr.txt` and `locale/help.en.txt`.
 What an external program can read does not change with the language: the last
-line of `--health` (`BILAN SANTÉ: ...`) stays in French, as do the CSV header,
+line of `--health` (`BILAN SANTÉ : …`) stays in French, as do the CSV header,
 the log levels and the exit codes.
 
 **JSON.** With `--format json`, standard output carries one line, one JSON
@@ -283,7 +307,7 @@ comparison possible); a disk whose SMART returns neither status nor attribute is
 "measure unavailable" (exit code `13`, also when `smartctl` does not answer
 within `TIMEOUT_SMART`).
 
-The last line, `BILAN SANTÉ: ...`, sums the result up for an orchestrator. It is
+The last line, `BILAN SANTÉ : …`, sums the result up for an orchestrator. It is
 absent when the run is refused (code `8`). There is no lock: `--health` can run
 during a defragmentation.
 

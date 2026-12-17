@@ -14,7 +14,11 @@ messages with `2>run.log`.
 - Standard output also stays empty, without any JSON, when the run stops before
   the target is known: a missing required tool (exit `3`, checked before the
   relaunch under `sudo`), a code or catalogue file refused when loading as root
-  (exit `8`), or a failed `sudo` relaunch.
+  (exit `8`), or a failed `sudo` relaunch. The same holds for the other exits
+  taken before that point: an invalid configuration or no target at all (exit
+  `2`, also when the target prompt is cancelled), a state directory refused
+  (exit `8`), and a default target on which `findmnt` gives no answer (exit
+  `10`, a safety refusal).
 - The object is the same in both languages: keys and enumerated values are
   English, no translated text is inside. `--lang` only changes standard error.
 - Exactly one object per run, written when the run ends, whatever the exit code

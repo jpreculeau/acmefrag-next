@@ -138,6 +138,25 @@ fichier :
 votreutilisateur ALL=(root) NOPASSWD: /usr/local/lib/acmefrag/AcmeFrag.sh
 ```
 
+Cette règle délègue l'outil entier, sans limite d'arguments : l'utilisateur peut le
+diriger vers n'importe quel montage XFS ou EXT4 qui n'est pas la racine, passer
+`--force-ssd`, `--force-health` et `--no-monitor`, et voir avec `-v`, dans la
+sortie, des noms de fichiers qu'il n'aurait peut-être pas le droit de lire.
+Restreindre la règle à des arguments fixes ne marche pas
+(`... AcmeFrag.sh --auto /srv/data`) : la relance par `sudo` met `--lang fr` ou
+`--lang en` en premier, la ligne de commande ne correspond donc jamais. Pour
+restreindre, visez dans la règle une petite enveloppe appartenant à root (non
+inscriptible par d'autres) qui fixe les arguments :
+
+```
+#!/bin/sh
+# /usr/local/sbin/acmefrag-data (root:root, mode 0755)
+exec /usr/local/lib/acmefrag/AcmeFrag.sh --lang fr --auto /srv/data
+
+# /etc/sudoers.d/acmefrag
+votreutilisateur ALL=(root) NOPASSWD: /usr/local/sbin/acmefrag-data
+```
+
 **ACL.** Le contrôle de confiance regarde le propriétaire, le groupe et les bits de
 mode. Les ACL POSIX (`getfacl`) ne sont pas évaluées : un fichier de root qui porte
 une ACL étendue donnant l'écriture à un autre compte passe le contrôle. Seul le
@@ -153,6 +172,12 @@ est ignoré : un `PATH` trafiqué ne désigne jamais un outil lancé en root) ; 
 ajoutés à la fin s'ils manquent. `filefrag`, `xfs_fsr`, `e4defrag`, `smartctl`,
 `xfs_db` et `e2freefrag` y sont sous Debian, alors que le `PATH` d'un crontab de
 root se limite à `/usr/bin:/bin`.
+
+Limite : le `PATH` de root étant fixe, un outil installé hors de ces dossiers
+(NixOS ou Guix, `/opt`, un préfixe particulier) n'est pas trouvé quand AcmeFrag
+tourne en root : l'exécution s'arrête avec le code `3`. Contournement : ajouter
+dans `/usr/local/sbin` un lien symbolique vers l'outil, par exemple
+`ln -s /opt/xfsprogs/sbin/xfs_fsr /usr/local/sbin/xfs_fsr`.
 
 Limite connue : un compte qui peut écrire dans la cible (un autre processus) peut
 encore remplacer un fichier par un lien symbolique dans l'instant qui sépare le
