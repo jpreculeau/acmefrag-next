@@ -102,9 +102,9 @@ _file_report() {
 # $5 = cible. Retour : 0 (traité, ignoré ou en échec : voir les compteurs STAT_*)
 defrag_file() {
     local path="$1" extents="$2" bytes="$3" fs="$4" target="$5"
-    local name age avail after rc output reason out now
+    local name age avail after rc output reason out now shown
     local -a cmd=()
-    name=$(printable "$(basename -- "$path")")
+    printable_to name "${path##*/}"
     (( ${#name} > 45 )) && name="${name:0:42}..."
     printf -v now '%(%H:%M:%S)T' -1
     printf -v _DF_PREFIX '[%s] (%6s) %-45s' "$now" "$(human_size "$bytes")" "$name"
@@ -130,7 +130,8 @@ defrag_file() {
 
     mapfile -d '' -t cmd < <(_defrag_cmd "$fs" "$path")
     if is_true "$DRY_RUN"; then
-        _file_report info "[SIMULATION] ${cmd[*]} (${extents} extents)"
+        printable_to shown "${cmd[*]}"
+        _file_report info "[SIMULATION] ${shown} (${extents} extents)"
         STAT_SIMULATED=$((STAT_SIMULATED + 1)); return 0
     fi
 
@@ -140,8 +141,11 @@ defrag_file() {
     output=$(<"$out"); rm -f -- "$out"
     # Messages de l'outil externe : au journal (DEBUG si tout va bien, ERROR sinon),
     # jamais à l'écran hors -v, sauf la raison courte de l'échec ci-dessous.
-    reason=$(printable "$(printf '%s' "$output" | tr '\n' ' ' | tr -s ' ' | cut -c1-300)")
-    if [[ -n "${reason// /}" ]]; then
+    reason=""
+    if [[ -n "${output//[[:space:]]/}" ]]; then
+        printable_to reason "${output//[[:space:]]/ }"
+        while [[ "$reason" == *"  "* ]]; do reason="${reason//  / }"; done
+        reason="${reason:0:300}"
         if (( rc == 0 )); then out_detail "${cmd[0]} : ${reason}" DEBUG
         else log_write ERROR "${cmd[0]} (code ${rc}) : ${reason}"; fi
     fi

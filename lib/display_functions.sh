@@ -10,20 +10,23 @@
 # défaut il n'est pas affiché (journal et -v seulement) ; $3 = show l'affiche
 # toujours (menu interactif : l'utilisateur l'a demandé).
 display_top() {
-    local csv="$1" limit="${2:-10}" bytes extents human path flag rank=0 emit=out_detail
+    local csv="$1" limit="${2:-10}" bytes extents human path flag rank=0 emit=out_detail name line
     [[ "${3:-}" == show ]] && emit=out_info
     "$emit" "TOP ${limit} DES FICHIERS LES PLUS FRAGMENTÉS (extents, puis taille)"
     if (( INTEL_THRESHOLD_MO > 0 )); then
         "$emit" "NON* = extent moyen >= ${INTEL_THRESHOLD_MO} Mo : ignoré (-s 0 pour tout traiter)"
     fi
-    "$emit" "$(printf '%-4s| %-8s | %-7s | %-9s | %s' "N°" "EXTENTS" "TAILLE" "TRAITABLE" "NOM DU FICHIER")"
+    printf -v line '%-4s| %-8s | %-7s | %-9s | %s' "N°" "EXTENTS" "TAILLE" "TRAITABLE" "NOM DU FICHIER"
+    "$emit" "$line"
     "$emit" "-----|----------|---------|-----------|---------------"
     while IFS=$'\t' read -r bytes extents human path; do
         [[ "$extents" == Extents ]] && continue        # en-tête
         (( rank >= limit )) && break
         rank=$((rank + 1))
         if is_eligible "$bytes" "$extents"; then flag="OUI"; else flag="NON*"; fi
-        "$emit" "$(printf '%-3s | %-8s | %-7s | %-9s | %s' "$rank" "$extents" "$human" "$flag" "$(printable "$(basename -- "$path")")")"
+        printable_to name "${path##*/}"
+        printf -v line '%-3s | %-8s | %-7s | %-9s | %s' "$rank" "$extents" "$human" "$flag" "$name"
+        "$emit" "$line"
     done < "$csv"
     if (( rank == 0 )); then "$emit" "Aucun fichier fragmenté"; fi
     return 0

@@ -112,9 +112,10 @@ _scan_report_errors() {
 
 # Scan complet -> CSV. $1 = cible, $2 = fichier CSV
 scan_filesystem() {
-    local target="$1" csv="$2" tmp stats links list errs total multi shared a b
+    local target="$1" csv="$2" tmp stats links list errs total multi shared a b shown
     step_begin
-    out_title "Analyse de la fragmentation ($(fs_type "$target")) sur : $target"
+    printable_to shown "$target"
+    out_title "Analyse de la fragmentation ($(fs_type "$target")) sur : $shown"
     out_detail "Peut prendre plusieurs minutes selon le nombre de fichiers…"
 
     tmp=$(mktemp "${csv}.XXXXXX")
@@ -133,7 +134,8 @@ scan_filesystem() {
     SCAN_LINKS_SKIPPED=$(scan_stat links "$stats")
     : "${multi:=0}" "${shared:=0}" "${SCAN_LINKS_SKIPPED:=0}"
     while IFS=$'\t' read -r a b; do
-        out_detail "$(printable "$a") : déjà traité via $(printable "$b")"
+        printable_to a "$a"; printable_to b "$b"
+        out_detail "$a : déjà traité via $b"
     done < "$links"
     _scan_report_errors "$errs"
     total=$(scan_stat total "$stats")

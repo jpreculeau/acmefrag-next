@@ -51,14 +51,37 @@
 
 # EN: Defaults that survive a second "source" of this file (tests do it).
 # FR: Valeurs par défaut qui survivent à un second « source » (les tests le font).
-: "${VERBOSITY:=1}" "${CLI_NO_COLOR:=}" "${OUT_FD:=1}"
-: "${LOG_FILE:=}" "${LOG_OK:=false}" "${LOG_WARNED:=}" "${LOG_SIZE:=-1}" "${LOG_OWNER_PID:=}"
-: "${LOG_MAX_BYTES:=1048576}" "${LOG_KEEP:=5}" "${STEP_T0:=$SECONDS}" "${LOG_WRITES:=0}"
+# EN: VERBOSITY and CLI_NO_COLOR are set by the option parser. Everything else
+#     is assigned unconditionally: a value inherited from the environment must
+#     never open a log, divert the console or reach an arithmetic expansion.
+# FR: VERBOSITY et CLI_NO_COLOR viennent de l'analyse des options. Tout le reste
+#     est affecté sans condition : une valeur héritée de l'environnement ne doit
+#     jamais ouvrir un journal, détourner la console ni atteindre un calcul.
+: "${VERBOSITY:=1}" "${CLI_NO_COLOR:=}"
+OUT_FD=1
+LOG_FILE="" LOG_OK=false LOG_WARNED="" LOG_SIZE=-1 LOG_OWNER_PID="" LOG_WRITES=0
+LOG_MAX_BYTES=1048576 LOG_KEEP=5 STEP_T0=$SECONDS VERDICT_DONE=""
 
 # EN: Labels of the three-part error (to move to the catalogue).
 # FR: Libellés de l'erreur en trois parties (à déplacer vers le catalogue).
 OUT_LABEL_WHY="Pourquoi"
 OUT_LABEL_TODO="À faire"
+
+# --- Neutralising text / Neutralisation du texte -----------------------------
+
+# EN: Sets variable $1 to text $2 with control characters replaced by "?": the
+#     ASCII ones and the C1 ones coded in UTF-8 (CSI is a terminal sequence), in
+#     any locale. No fork: safe on long lists. The locale is "C" until return.
+# FR: Pose la variable $1 au texte $2 dont les caractères de contrôle sont
+#     remplacés par « ? » : ceux de l'ASCII et les C1 codés en UTF-8 (CSI est une
+#     séquence de terminal), quelle que soit la locale. Sans fork : sûr sur de
+#     longues listes. La locale est « C » jusqu'au retour de la fonction.
+printable_to() {
+    local LC_ALL=C _pt="$2"
+    _pt="${_pt//[[:cntrl:]]/?}"
+    _pt="${_pt//$'\302'[$'\200'-$'\237']/?}"
+    printf -v "$1" '%s' "$_pt"
+}
 
 # --- Colour / Couleur ---------------------------------------------------------
 
@@ -166,6 +189,16 @@ out_error() {
     return 0
 }
 
+# EN: Safety information: shown at every verbosity, on stderr like an error, but
+#     it is a warning (log: WARN, mark "!").
+# FR: Information de sécurité : affichée à toute verbosité, sur stderr comme une
+#     erreur, mais c'est un avertissement (journal : WARN, marque « ! »).
+out_alert() {
+    log_write WARN "$1"
+    _out_mark_line warn 2 "$1"
+    return 0
+}
+
 # EN: Section title, shown from -v (blank line, then the text).
 # FR: Titre de section, affiché à partir de -v (ligne vide, puis le texte).
 out_title() {
@@ -218,6 +251,7 @@ step_end()   { out_step "$1" "$2" $((SECONDS - STEP_T0)); }
 # FR: Ligne de verdict final, affichée à toute verbosité ($1 = ok|warn|fail, $2 = texte).
 #     Un échec va sur stderr, les autres sur le flux humain.
 out_verdict() {
+    VERDICT_DONE=1
     case "$1" in ok) log_write INFO "verdict: $2" ;; warn) log_write WARN "verdict: $2" ;; *) log_write ERROR "verdict: $2" ;; esac
     if [[ "$1" == ok || "$1" == warn ]]; then _out_mark_line "$1" "$OUT_FD" "$2"
     else _out_mark_line fail 2 "$2"; fi
@@ -250,6 +284,9 @@ log_note() {
 _log_unavailable() {
     LOG_OK=false
     [[ -z "$LOG_WARNED" ]] || return 0
+    # EN: only the process that opened the log warns: once per run, not once per subshell.
+    # FR: seul le processus qui a ouvert le journal avertit : une fois par exécution, pas par sous-shell.
+    [[ "$BASHPID" == "$LOG_OWNER_PID" ]] || return 0
     LOG_WARNED=1
     local why="${1:-erreur d écriture}"
     _out_mark_line warn 2 "Journal indisponible (${LOG_FILE} : ${why}) ; l'exécution continue sans journal."
@@ -300,12 +337,14 @@ _log_rotate() {
 #     autres ajoutent seulement.
 log_write() {
     [[ "$LOG_OK" == true ]] || return 0
-    local ts z msg line bytes
+    # EN: from here to the return the locale is "C": lengths are in bytes.
+    # FR: d'ici au retour la locale est « C » : les longueurs sont en octets.
+    local LC_ALL=C ts z msg line bytes
     printf -v ts '%(%Y-%m-%dT%H:%M:%S)T' -1
     printf -v z '%(%z)T' -1
-    msg="${2//[[:cntrl:]]/?}"
+    printable_to msg "$2"
     line="${ts}${z:0:3}:${z:3:2} ${1} ${msg}"
-    { local LC_ALL=C; bytes=$(( ${#line} + 1 )); }
+    bytes=$(( ${#line} + 1 ))
     if [[ "$BASHPID" == "$LOG_OWNER_PID" ]]; then
         # EN: the counter does not see the lines other processes append: measure
         #     for real now and then. / FR : le compteur ne voit pas les lignes

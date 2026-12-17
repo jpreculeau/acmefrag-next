@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Tests unitaires AcmeFrag — sans root, sans disque. Usage : tests/run_tests.sh
+# shellcheck disable=SC2030,SC2031  # PATH et variables modifiés dans des sous-shells voulus
 set -uo pipefail
 
 SOURCE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1258,6 +1259,70 @@ check "monitor_status_line : sans alerte, rien par défaut" bash -c "source '$RO
     MONITOR_DIR=\$(mktemp -d '$ROOT/mon.XXXXXX'); printf 'bad_sectors=3\nbad_drift=1\ndisk_temp=41\nsystem_temp=55\nalerts=none\n' > \"\$MONITOR_DIR/status\"
     [[ -z \$(monitor_status_line) ]]"
 check "menu : les lignes du menu s'affichent même en -q" eq "$(VERBOSITY=0 _menu "   1) x")" "   1) x"
+
+echo "correctifs de revue (tour 1)"
+# I1 + m4 : noms de fichier et de dossier hostiles neutralisés à l'écran, en -v
+EV="$OC/scanE"$'\e'"[2J"; mkdir -p "$EV"; printf 'x' > "$EV/x"$'\e'"[31m.bin"; touch -d '2 days ago' "$EV"/*.bin
+ev_out=$( ( VERBOSITY=2 DRY_RUN=true MIN_FILE_AGE_MIN=0 INTEL_THRESHOLD_MO=4096; LOG_OK=false
+    # shellcheck disable=SC2317  # appelée par process_csv_rows
+    fs_type() { echo xfs; }; PATH="$OC/bin:$PATH"; STAT_SIMULATED=0
+    scan_filesystem "$EV" "$OC/e.csv"; display_top "$OC/e.csv" 5; process_csv_rows 5 2 "$OC/e.csv" "$EV" ) 2>&1 )
+check "écran : aucune séquence de terminal d'un nom hostile en -v (simulation, scan, TOP)" not grep -q $'\e' <<< "$ev_out"
+check "écran : la ligne de simulation est bien produite" grep -q 'SIMULATION' <<< "$ev_out"
+# I2 : verdict d'échec avec le chemin du journal, une seule fois
+rm -rf "$CO/xdg"
+cons_main 'run_security_checks() { err "refus de test"; return 1; }' --auto -n -q "$OC/scan"; rc=$?
+check "verdict sur sortie en erreur : code 10 inchangé" eq "$rc" 10
+check "verdict sur sortie en erreur : une fois, avec le chemin du journal (-q)" eq "$(grep -c "^✗ Échec (code 10)\. Journal : $CO_LOG\$" "$CO/err")" 1
+rm -rf "$CO/xdg"
+cons_main 'process_csv_rows() { false; }' --auto -n "$OC/scan"; rc=$?
+check "verdict sur erreur inattendue (ERR) : code 1, un seul verdict" eq "$rc,$(grep -c '^✗ Échec (code 1)\. Journal : ' "$CO/err")" "1,1"
+rm -rf "$CO/xdg"
+cons_main '' --auto -n "$OC/scan"
+check "verdict : pas de verdict d'échec en plus après une fin normale" not grep -q 'Échec (code' "$CO/err"
+check "verdict : un seul verdict de fin normale" eq "$(grep -c '^✓ Terminé' "$CO/out")" 1
+# I3 : variables de journal héritées de l'environnement ignorées
+IN="$ROOT/.inherit"; mkdir -p "$IN"
+LOG_OK=true LOG_FILE="$IN/x" bash -c "source '$ROOT/AcmeFrag.sh'; out_warn a; out_info b" >/dev/null 2>&1
+check "environnement : LOG_OK/LOG_FILE hérités n'écrivent rien" test ! -e "$IN/x"
+# shellcheck disable=SC2016  # valeur hostile littérale
+LOG_WRITES='a[$(touch '"$IN"'/PWN)]' LOG_OK=true LOG_FILE="$IN/x" LOG_OWNER_PID=1 LOG_SIZE='a[$(touch '"$IN"'/PWN2)]' bash -c "source '$ROOT/AcmeFrag.sh'; log_init '$IN/y'; log_write INFO a; log_write INFO b" >/dev/null 2>&1
+check "environnement : LOG_WRITES / LOG_SIZE hostiles : rien n'est exécuté" bash -c "! ls '$IN'/PWN* >/dev/null 2>&1"
+check "environnement : OUT_FD hérité ignoré" eq "$(OUT_FD=7 bash -c "source '$ROOT/AcmeFrag.sh'; out_info a" 2>/dev/null)" a
+# I4 : pas de fork par ligne (tr, basename) dans l'affichage et la simulation
+mkdir -p "$OC/spy"; for o in tr basename cut; do
+    printf '#!/usr/bin/env bash\necho "$*" >> %q\nexec /usr/bin/%s "$@"\n' "$OC/spy/$o.n" "$o" > "$OC/spy/$o"; chmod +x "$OC/spy/$o"; : > "$OC/spy/$o.n"
+done
+( VERBOSITY=2 DRY_RUN=true MIN_FILE_AGE_MIN=0 INTEL_THRESHOLD_MO=4096; LOG_OK=false
+  # shellcheck disable=SC2317  # appelée par process_csv_rows
+  fs_type() { echo xfs; }; PATH="$OC/spy:$PATH"; STAT_SIMULATED=0
+  display_top "$OC/c.csv" 50; process_csv_rows 50 2 "$OC/c.csv" "$OC/scan" ) >/dev/null 2>&1
+check "I4 : TOP et simulation de 50 fichiers sans basename" eq "$(wc -l < "$OC/spy/basename.n")" 0
+printf '#!/usr/bin/env bash\nexit 0\n' > "$OC/bin/xfs_fsr"; chmod +x "$OC/bin/xfs_fsr"
+: > "$OC/spy/cut.n"
+( VERBOSITY=1 DRY_RUN=false MIN_FILE_AGE_MIN=0; LOG_OK=false
+  # shellcheck disable=SC2317  # appelée par process_csv_rows
+  fs_type() { echo xfs; }; PATH="$OC/spy:$PATH"; STAT_OK=0 STAT_ALREADY=0 STAT_FAILED=0
+  process_csv_rows 5 2 "$OC/c.csv" "$OC/scan" ) >/dev/null 2>&1
+check "I4 : défragmentation réussie sans cut -c (raison sans fork)" eq "$(grep -c -- '^-c' "$OC/spy/cut.n")" 0
+# m3 : neutralisation indépendante de la locale
+for loc in C C.UTF-8; do
+    check "printable sous $loc : C1 codé en UTF-8 neutralisé" eq "$(bash -c "source '$ROOT/AcmeFrag.sh'; LC_ALL=$loc; printable \$'a\\xc2\\x9b1mb'")" 'a?1mb'
+    check "journal sous $loc : C1 et ESC neutralisés" eq "$(bash -c "source '$ROOT/AcmeFrag.sh'; LC_ALL=$loc; log_init '$IN/c$loc.log'; log_write INFO \$'a\\xc2\\x9b1m\\e[2Jb'; sed -E 's/^[^ ]+ INFO //' '$IN/c$loc.log'")" 'a?1m?[2Jb'
+done
+check "printable : é (UTF-8) intact" eq "$(bash -c "source '$ROOT/AcmeFrag.sh'; LC_ALL=C; printable 'é'")" 'é'
+# m5 : un sous-processus ne répète pas l'avertissement
+wf=$( ( log_init /dev/full; ( log_write INFO a ); log_write INFO b ) 2>&1 )
+check "journal indisponible : un seul avertissement même avec un sous-processus" eq "$(grep -c 'Journal indisponible' <<< "$wf")" 1
+# m2 : texte du verdict partiel
+FAKE_FSR_RC=1 cons_main 'process_csv_rows() { STAT_OK=2; STAT_FAILED=1; }' --auto "$OC/scan"
+check "verdict partiel : forme « Terminé avec échecs : … »" grep -q '^! Terminé avec échecs : 2 défragmenté(s), 0 sans gain, 0 simulé(s), 1 échec(s)\. Journal : ' "$CO/out"
+rm -rf "$CO/xdg"
+# m8 : avertissement de santé visible en -q
+check "santé : « mauvaise santé » visible en -q (information de sécurité)" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e
+    disk_device() { echo /dev/x; }; _health_read() { printf 'SER\tPASSED\n'; }; _health_file() { echo /nonexistent; }
+    _health_baseline() { :; }; _health_past_failure() { :; }; _health_refusal() { echo raison; }
+    DRY_RUN=true VERBOSITY=0; out=\$(check_disk_health /x 2>&1); [[ \$out == '! Disque en mauvaise santé (raison)'* ]]"
 
 echo "isolation"
 check "aucun appel à sudo pendant les tests" eq "$(cat "$SUDO_LOG")" ""

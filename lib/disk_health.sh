@@ -284,9 +284,9 @@ check_disk_health() {
         # Les valeurs, pas seulement un verdict : un ✓ doit pouvoir être vérifié d'un coup d'œil
         ok "Santé SMART de $dev : bilan ${c[0]}, réalloués ${c[$(_col 5)]:-NA}, en attente ${c[$(_col 197)]:-NA}, erreurs ATA ${c[$(_col ata)]:-NA} (sous les seuils)"
     elif is_true "$DRY_RUN"; then
-        warn "Disque en mauvaise santé ($reason) : simulation seulement, poursuite"
+        out_alert "Disque en mauvaise santé ($reason) : simulation seulement, poursuite"
     elif is_true "$FORCE_HEALTH"; then
-        warn "Disque en mauvaise santé ($reason) : forcé par --force-health"
+        out_alert "Disque en mauvaise santé ($reason) : forcé par --force-health"
     else
         err "Défragmentation refusée : $reason" "Sauvegardez ce disque plutôt que d'y écrire massivement (--force-health pour passer outre)." "disque en mauvaise santé"
         return 1

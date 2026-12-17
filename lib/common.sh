@@ -66,7 +66,7 @@ is_true() { [[ "${1,,}" == "true" ]]; }
 
 # Texte d'un autre processus (nom de fichier…) sans caractère de contrôle : une
 # séquence de terminal ne doit atteindre ni l'écran de root ni le journal.
-printable() { printf '%s\n' "${1//[[:cntrl:]]/?}"; }
+printable() { local _p; printable_to _p "$1"; printf '%s\n' "$_p"; }
 
 # Taille lisible (octets -> "2.4G", "7B"), en awk pour servir aussi au scan sans
 # un processus par fichier. Locale C : toujours un point décimal.

@@ -350,6 +350,12 @@ apply_qos() {
 # CYCLE DE VIE
 # ==============================================================================
 cleanup() {
+    local rc=$?
+    # Sortie en erreur sans verdict (refus, ERR, die) : le dire, avec le journal
+    # (VERDICT_DONE évite tout doublon ; rien si le journal n'a pas été ouvert).
+    if (( rc != 0 )) && [[ -z "$VERDICT_DONE" && -n "$LOG_FILE" ]]; then
+        out_verdict fail "Échec (code ${rc}). $(log_note)"
+    fi
     stop_security_monitor 2>/dev/null || true
     (( ${#TMP_FILES[@]} == 0 )) || rm -f -- "${TMP_FILES[@]}"
     give_reports_back
@@ -598,7 +604,7 @@ main() {
             out_verdict ok "Terminé : ${STAT_OK} défragmenté(s), ${STAT_ALREADY} sans gain, ${STAT_SKIPPED} ignoré(s), ${STAT_FAILED} échec(s). $(log_note)"
         fi
     elif (( rc == EXIT_PARTIAL )); then
-        out_verdict warn "Terminé avec ${STAT_FAILED} échec(s) sur ${STAT_OK} défragmenté(s). $(log_note)"
+        out_verdict warn "Terminé avec échecs : ${STAT_OK} défragmenté(s), ${STAT_ALREADY} sans gain, ${STAT_SIMULATED} simulé(s), ${STAT_FAILED} échec(s). $(log_note)"
     else
         out_verdict fail "Échec : ${STAT_FAILED} fichier(s) en échec, aucun traité. $(log_note)"
     fi
