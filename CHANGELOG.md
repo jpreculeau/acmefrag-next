@@ -23,7 +23,9 @@ First release of this repository. See the [README](README.md) and the
   `/etc/acmefrag.conf` (read as text, never sourced) or a configuration file, any line that
   mentions `DRY_RUN` other than one simple `DRY_RUN=false` assignment (`: "${DRY_RUN:=true}"`,
   `export FOO=1 DRY_RUN=true`, `declare -x`, `readonly`, `export DRY_RUN=true`...), is refused with
-  exit code 2 naming the file and line, use `-n`/`--dry-run`. `ACMEFRAG_FORCE_SSD` and
+  exit code 2 naming the file and line, use `-n`/`--dry-run`. Exception, in a configuration file
+  only: the word inside the value of a known 5.0 key (`LINK_DIRS=/srv/DRY_RUN`) is accepted; any
+  `DRY_RUN` assignment (`=`, `:=`, `+=`) on that line is refused. `ACMEFRAG_FORCE_SSD` and
   `ACMEFRAG_FORCE_HEALTH` in the environment give one warning naming the options. The 4.x variable
   warning is also shown, once, when `sudo` is needed. Booleans
   accept `true|false|yes|no|1|0`. A list is one line, space-separated, with no

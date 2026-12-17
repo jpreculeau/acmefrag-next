@@ -418,7 +418,9 @@ même façon (ce n'est pas un réglage non plus), et `ACMEFRAG_FORCE_SSD` ou
 ligne qui mentionne le mot `DRY_RUN` sous une autre forme qu'une seule affectation simple
 `DRY_RUN=false` (`: "${DRY_RUN:=true}"`, `export FOO=1 DRY_RUN=true`, `declare -x`, `readonly`,
 deux affectations sur une ligne, `export DRY_RUN=true`...) ; le message donne le fichier et le
-numéro de ligne. Quand `sudo` est nécessaire, les noms trouvés suivent dans le processus
+numéro de ligne. Une exception, dans un fichier de configuration seulement : le mot dans la
+valeur d'une clé 5.0 connue (`LINK_DIRS=/srv/DRY_RUN`) est du texte et est accepté ; toute
+affectation de `DRY_RUN` (`=`, `:=` ou `+=`) sur une telle ligne reste refusée. Quand `sudo` est nécessaire, les noms trouvés suivent dans le processus
 relancé : l'avertissement s'affiche une fois, là, bien que `sudo` efface l'environnement.
 Pour les tests uniquement :
 `ACMEFRAG_SYSTEM_CONF` et `ACMEFRAG_USER_CONF` remplacent les deux chemins, `ACMEFRAG_LEGACY_SYSTEM_CONF` l'ancien

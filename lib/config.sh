@@ -239,12 +239,12 @@ _config_read_file() {  # file origin
         # FR: DRY_RUN était un réglage 4.x : toute ligne qui le mentionne, hors affectation
         #     simple à une valeur fausse, est refusée (ni « clé inconnue », ni « ligne mal formée »).
         # EN: Exception: a known 5.0 key is never sourced, so the word inside its value is plain
-        #     text; only a DRY_RUN= assignment elsewhere on the line is refused.
+        #     text; any DRY_RUN assignment elsewhere on the line (=, :=, +=) is refused.
         # FR: Exception : une clé 5.0 connue n'est jamais sourcée : le mot dans sa valeur est du texte,
-        #     seule une affectation « DRY_RUN= » ailleurs sur la ligne est refusée.
+        #     toute affectation de DRY_RUN ailleurs sur la ligne (=, :=, +=) est refusée.
         rc=0; kv_parse_line "$line" || rc=$?
         if (( rc == 0 )) && _config_is_key "$KV_KEY" && [[ "$KV_KEY" != DRY_RUN ]]; then
-            if [[ "$line" =~ (^|[^A-Za-z0-9_])DRY_RUN[[:space:]]*= ]]; then
+            if [[ "$line" =~ (^|[^A-Za-z0-9_])DRY_RUN[[:space:]]*[:+]?= ]]; then
                 die "$EXIT_USAGE" "$(t err_cfg_dry_run_key "$file:$lineno")"
             fi
         else

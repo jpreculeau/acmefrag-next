@@ -285,7 +285,8 @@ for form in 'LINK_DIRS=/srv/DRY_RUN' 'REPORT_DIR=/x/DRY_RUN-tests' 'SCAN_EXCLUDE
     "$ROOT/AcmeFrag.sh" --print-config --config "$CF/new-dry.conf" >/dev/null 2>&1; lg_rc=$?
     check "fichier 5.0 [$form] : pas de refus" eq "$lg_rc" 0
 done
-for form in 'REPORT_DIR=/x; DRY_RUN=true' 'LINK_DIRS=/srv DRY_RUN=true'; do
+# shellcheck disable=SC2016  # contenus littéraux de fichiers
+for form in 'REPORT_DIR=/x; DRY_RUN=true' 'LINK_DIRS=/srv DRY_RUN=true' 'REPORT_DIR=/x; : "${DRY_RUN:=true}"' 'REPORT_DIR=/x; DRY_RUN+=true'; do
     printf 'A=1\n%s\n' "$form" > "$CF/new-dry.conf"
     "$ROOT/AcmeFrag.sh" --print-config --config "$CF/new-dry.conf" >"$CF/lg.out" 2>"$CF/lg.err"; lg_rc=$?
     check "fichier 5.0 [$form] : refus code 2, fichier:ligne, rien lancé" eq "$lg_rc/$(grep -c 'new-dry.conf:2.*--dry-run' "$CF/lg.err")/$(wc -c < "$CF/lg.out")" "2/1/0"

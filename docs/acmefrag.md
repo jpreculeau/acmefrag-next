@@ -402,7 +402,9 @@ the old `local.conf` or `/etc/acmefrag.conf` (read as text, never sourced) or a 
 file has a line that mentions the word `DRY_RUN` in any form other than one simple
 `DRY_RUN=false` assignment (`: "${DRY_RUN:=true}"`, `export FOO=1 DRY_RUN=true`, `declare -x`,
 `readonly`, two assignments on a line, `export DRY_RUN=true`...); the message gives the file and
-the line number. When `sudo` is needed, the names found travel to the relaunched process, so the
+the line number. One exception, in a configuration file only: the word inside the value of a
+known 5.0 key (`LINK_DIRS=/srv/DRY_RUN`) is plain text and is accepted; any `DRY_RUN` assignment
+(`=`, `:=` or `+=`) on such a line is still refused. When `sudo` is needed, the names found travel to the relaunched process, so the
 warning is shown once, there, even though `sudo` clears the environment. For tests only: `ACMEFRAG_SYSTEM_CONF` and
 `ACMEFRAG_USER_CONF` replace the two paths, `ACMEFRAG_LEGACY_SYSTEM_CONF` the
 old `/etc/acmefrag.conf` checked for the warning, `ACMEFRAG_STATE_DIR` replaces the
