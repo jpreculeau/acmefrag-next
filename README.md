@@ -150,10 +150,11 @@ DEFAULT_TARGET=/srv/data
 INTEL_THRESHOLD_MO=2048
 SMART_BAD_SECTOR_THRESHOLD=20
 SCAN_EXCLUDES=*.tmp *.part
-QOS_ENABLE=no            # true|false|yes|no|1|0
+# un commentaire occupe toute la ligne
+QOS_ENABLE=no
 ```
 
-Une clé inconnue ou une ligne mal formée donne un avertissement avec le fichier et le numéro de ligne ; en cas de doublon, la dernière occurrence l'emporte. `acmefrag --print-config` affiche chaque réglage et son origine (`default`, `/etc`, `user`, `env`, `cli`, `--config`).
+Une clé inconnue ou une ligne mal formée donne un avertissement avec le fichier et le numéro de ligne ; en cas de doublon, la dernière occurrence l'emporte. `#` n'introduit un commentaire qu'en début de ligne : après une valeur, il en fait partie. Booléens : `true|false|yes|no|1|0`. En root (sous `sudo`), un fichier utilisateur appartenant à un autre compte que root est ignoré avec un avertissement : seul `/etc/acmefrag/acmefrag.conf` compte alors (le contrôle de confiance reste bloquant, code 8, pour `/etc` et pour `--config`). `acmefrag --print-config` affiche chaque réglage et son origine (`default`, `/etc`, `user`, `env`, `cli`, `--config`).
 
 | Variable | Défaut | Rôle |
 |---|---|---|

@@ -107,6 +107,27 @@ check "XDG_CONFIG_HOME désigne le fichier utilisateur" \
 check "kv_parse_line : indépendant de la liste blanche" bash -c "source '$ROOT/lib/config.sh'; kv_parse_line '  ZZZ = \"v w\"  ' && [[ \$KV_KEY == ZZZ && \$KV_VALUE == 'v w' ]]"
 check "kv_parse_line : commentaire et ligne vide ignorés (1)" bash -c "source '$ROOT/lib/config.sh'; kv_parse_line '# a=b'; r1=\$?; kv_parse_line '   '; [[ \$r1 -eq 1 && \$? -eq 1 ]]"
 check "kv_parse_line : ligne sans = mal formée (2)" bash -c "source '$ROOT/lib/config.sh'; kv_parse_line 'abc'; [[ \$? -eq 2 ]]"
+echo "configuration : root, commentaires, avertissements uniques"
+printf 'ALLOW_ROOT_FS=true\n' > "$CF/ru.conf"; printf 'QOS_NICE=5\n' > "$CF/re.conf"
+rootsrc() { printf "source '%s/AcmeFrag.sh'; load_modules; set +e; is_root() { return 0; }; root_may_use() { [[ \$1 != *%s ]]; } " "$ROOT" "$1"; }
+check "root : fichier utilisateur non fiable ignoré avec avertissement, sans code 8" bash -c "$(rootsrc ru.conf); out=\$(ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF='$CF/ru.conf' config_load 2>&1); rc=\$?; [[ \$rc -eq 0 && \$out == *'ru.conf ignoré'* ]]"
+check "root : fichier utilisateur non fiable : valeur non appliquée" bash -c "$(rootsrc ru.conf); ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF='$CF/ru.conf' config_load 2>/dev/null; [[ \$ALLOW_ROOT_FS == false ]]"
+check "root : fichier utilisateur fiable lu" bash -c "$(rootsrc zzz); ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF='$CF/ru.conf' config_load 2>/dev/null; [[ \$ALLOW_ROOT_FS == true ]]"
+check "root : /etc non fiable -> code 8" bash -c "$(rootsrc re.conf); (ACMEFRAG_SYSTEM_CONF='$CF/re.conf' ACMEFRAG_USER_CONF=/nonexistent config_load) >/dev/null 2>&1; [[ \$? -eq 8 ]]"
+check "root : --config non fiable -> code 8" bash -c "$(rootsrc re.conf); (config_load '$CF/re.conf') >/dev/null 2>&1; [[ \$? -eq 8 ]]"
+mkdir -p "$CF/bin"; printf '#!/usr/bin/env bash\necho "sudo:x:1000:1000::/home/faux:/bin/sh"\n' > "$CF/bin/getent"; chmod +x "$CF/bin/getent"
+check "SUDO_USER : le fichier utilisateur est celui de son dossier personnel (getent)" bash -c "$(rootsrc zzz); unset ACMEFRAG_USER_CONF; PATH='$CF/bin':\$PATH SUDO_USER=sudo XDG_CONFIG_HOME=/ignore; [[ \$(config_user_file) == /home/faux/.config/acmefrag/acmefrag.conf ]]"
+printf 'DEFAULT_TARGET=/a # b\n' > "$CF/hash.conf"
+check "« # » après une valeur fait partie de la valeur" eq "$(cfgval DEFAULT_TARGET "$CF/hash.conf")" "/a # b"
+mkdir -p "$CF/sudo"; printf '#!/usr/bin/env bash\nexit 0\n' > "$CF/sudo/sudo"; chmod +x "$CF/sudo/sudo"
+printf 'INCONNUE=1\n' > "$CF/warn.conf"
+w=$(PATH="$CF/sudo:$PATH" ACMEFRAG_USER_CONF="$CF/warn.conf" "$ROOT/AcmeFrag.sh" /x --auto --dry-run </dev/null 2>&1)
+check "avertissement absent avant la relance par sudo (affiché une fois, par le processus root)" eq "$(grep -c 'clé inconnue' <<< "$w")" 0
+check "CONFIG_QUIET : muet" eq "$(CONFIG_QUIET=1 config_load "$CF/warn.conf" 2>&1 >/dev/null)" ""
+check "hors relance : avertissement affiché une fois" eq "$(config_load "$CF/warn.conf" 2>&1 >/dev/null | grep -c 'clé inconnue')" 1
+pcv=$(ACMEFRAG_DEFAULT_TARGET=$'a\e[2Jb' "$ROOT/AcmeFrag.sh" --print-config 2>&1)
+check "--print-config : octets de contrôle neutralisés" not grep -q $'\e' <<< "$pcv"
+check "--print-config : valeur neutralisée lisible" grep -qx 'DEFAULT_TARGET=a?\[2Jb  # env' <<< "$pcv"
 echo "--print-config"
 printf 'DEFAULT_TARGET=/srv/data\nQOS_NICE=5\n' > "$CF/pc-user.conf"
 pc=$(ACMEFRAG_USER_CONF="$CF/pc-user.conf" ACMEFRAG_SYSTEM_CONF="$CF/sys.conf" ACMEFRAG_QOS_IO_CLASS=2 "$ROOT/AcmeFrag.sh" --print-config -s 7 2>&1); pc_rc=$?

@@ -393,6 +393,8 @@ main() {
     local ORIGINAL_ARGS=("$@")
     parse_args "$@"
     load_modules
+    # Avertissements une seule fois : pas avant la relance par sudo
+    if [[ -z "$CLI_PRINT_CONFIG" ]] && ! is_root; then CONFIG_QUIET=1; fi
     config_load "$CLI_CONFIG"
     apply_cli_overrides
     validate_config || die "$EXIT_USAGE" "Configuration invalide"

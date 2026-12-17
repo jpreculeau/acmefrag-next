@@ -55,7 +55,14 @@ kv_parse_line() {
 
 # Warning on stderr (stdout stays clean for --print-config)
 # Avertissement sur stderr (stdout reste propre pour --print-config)
-_config_warn() { printf '   ⚠️  %s\n' "$*" >&2; }
+# Silent while CONFIG_QUIET is set: main sets it in the process that is about
+# to relaunch itself under sudo, so each warning appears once, in the process
+# that does the work. / Muet si CONFIG_QUIET : chaque avertissement n'apparaît
+# qu'une fois, dans le processus qui travaille.
+_config_warn() { [[ -n "${CONFIG_QUIET:-}" ]] || printf '   ⚠️  %s\n' "$*" >&2; }
+
+# Running as root? Isolated so tests can stub it. / Isolé pour les tests.
+is_root() { (( EUID == 0 )); }
 
 _config_is_key() { local k; for k in "${CONFIG_KEYS[@]}"; do [[ "$k" == "$1" ]] && return 0; done; return 1; }
 _config_in_list() {  # $1 = key, rest = list
@@ -92,7 +99,7 @@ _config_assign() {  # key value origin where
 # FR: Lit un fichier (existant). En root, fichier non fiable : code 8.
 _config_read_file() {  # file origin
     local file="$1" origin="$2" line lineno=0 rc
-    if (( EUID == 0 )) && ! root_may_use "$file"; then
+    if is_root && ! root_may_use "$file"; then
         die "$EXIT_UNTRUSTED" "Refus : $file $UNTRUSTED_WHY (voir README, « Sécurité »)."
     fi
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -117,7 +124,7 @@ _config_read_file() {  # file origin
 config_user_file() {
     local home
     if [[ -n "${ACMEFRAG_USER_CONF:-}" ]]; then printf '%s\n' "$ACMEFRAG_USER_CONF"; return 0; fi
-    if (( EUID == 0 )) && [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
+    if is_root && [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
         home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6) || home=""
         [[ -n "$home" ]] && printf '%s\n' "$home/.config/acmefrag/acmefrag.conf"
         return 0
@@ -148,7 +155,17 @@ config_load() {
         # Illisible avant sudo (0600) : ignoré, relu une fois root.
         [[ -f "$f" && -r "$f" ]] && _config_read_file "$f" /etc
         userconf=$(config_user_file)
-        [[ -n "$userconf" && -f "$userconf" && -r "$userconf" ]] && _config_read_file "$userconf" user
+        if [[ -n "$userconf" && -f "$userconf" && -r "$userconf" ]]; then
+            # EN: as root, an untrusted user file is skipped (a user could widen a
+            #     fixed sudoers rule with it), never trusted; /etc and --config keep exit 8.
+            # FR: en root, un fichier utilisateur non fiable est ignoré, jamais
+            #     approuvé ; /etc et --config gardent le code 8.
+            if is_root && ! root_may_use "$userconf"; then
+                _config_warn "$userconf ignoré : il appartient à un autre compte que root (ou est un lien, ou modifiable par un autre compte)"
+            else
+                _config_read_file "$userconf" user
+            fi
+        fi
     fi
 
     for key in "${CONFIG_KEYS[@]}"; do
@@ -176,6 +193,7 @@ config_print() {
         else
             val="${!key}"
         fi
+        val=$(printable "$val")
         printf '%s=%s  # %s\n' "$key" "$val" "${CONFIG_ORIGIN[$key]:-default}"
     done
 }
