@@ -21,6 +21,7 @@ help_title=ACMEFRAG v%s — Défragmenteur intelligent XFS + EXT4
 err_need_uint=%s attend un entier (reçu : '%s')
 err_need_choice=%s attend l'une de ces valeurs : %s (reçu : '%s')
 err_config_needs_file=--config attend un fichier
+err_help_missing=Fichier d'aide introuvable : %s
 err_unknown_option=Option inconnue : %s (voir --help)
 err_n_is_dry_run=« -n » signifie --dry-run ; pour limiter à %s fichiers, utilisez -t %s
 err_one_target=Un seul dossier cible accepté (%s, %s)

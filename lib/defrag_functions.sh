@@ -99,16 +99,37 @@ _file_report() {
     esac
 }
 
+# EN: Builds _DF_PREFIX = "[time] (size) name" for file $1 (size $2 bytes). The name
+#     is cut by CHARACTER (45 at most, "..." after 42), never in the middle of a
+#     UTF-8 sequence: in a non-UTF-8 locale it is cut under LC_ALL=C.UTF-8 when
+#     that locale exists, otherwise left whole (it is only a display).
+# FR: Construit _DF_PREFIX = « [heure] (taille) nom » pour le fichier $1 (taille
+#     $2 octets). Le nom est coupé par CARACTÈRE (45 au plus, « ... » après 42),
+#     jamais au milieu d'une séquence UTF-8 : hors locale UTF-8 il est coupé sous
+#     LC_ALL=C.UTF-8 si cette locale existe, sinon laissé entier (simple affichage).
+DF_UTF8=""
+_df_prefix() {
+    local path="$1" bytes="$2" name now cut=true
+    if [[ -z "$DF_UTF8" ]]; then
+        if [[ "$(locale charmap 2>/dev/null)" == UTF-8 ]]; then DF_UTF8=current
+        elif [[ "$(LC_ALL=C.UTF-8 locale charmap 2>/dev/null)" == UTF-8 ]]; then DF_UTF8=forced
+        else DF_UTF8=none; fi
+    fi
+    [[ "$DF_UTF8" == forced ]] && local LC_ALL=C.UTF-8
+    [[ "$DF_UTF8" == none ]] && cut=false
+    printable_to name "${path##*/}"
+    if [[ "$cut" == true ]] && (( ${#name} > 45 )); then name="${name:0:42}..."; fi
+    printf -v now '%(%H:%M:%S)T' -1
+    printf -v _DF_PREFIX '[%s] (%6s) %-45s' "$now" "$(human_size "$bytes")" "$name"
+}
+
 # Défragmente un fichier. $1 = chemin, $2 = extents (scan), $3 = octets, $4 = FS,
 # $5 = cible. Retour : 0 (traité, ignoré ou en échec : voir les compteurs STAT_*)
 defrag_file() {
     local path="$1" extents="$2" bytes="$3" fs="$4" target="$5"
-    local name age avail after rc output reason out now shown msg
+    local name age avail after rc output reason out shown msg
     local -a cmd=()
-    printable_to name "${path##*/}"
-    (( ${#name} > 45 )) && name="${name:0:42}..."
-    printf -v now '%(%H:%M:%S)T' -1
-    printf -v _DF_PREFIX '[%s] (%6s) %-45s' "$now" "$(human_size "$bytes")" "$name"
+    _df_prefix "$path" "$bytes"
 
     if [[ ! -e "$path" && ! -L "$path" ]]; then
         _file_report warn "$(t file_vanished)"
@@ -259,7 +280,7 @@ defrag_global_xfs() {
     log "$(t info_global_start "$dev" "$GLOBAL_FSR_TIMEOUT_SEC")"
     local out rc=0 done_n already_n
     out=$(mktemp); TMP_FILES+=("$out")
-    run_watched "$out" xfs_fsr -t "$GLOBAL_FSR_TIMEOUT_SEC" -v "$dev" || rc=$?
+    run_watched "$out" env LC_ALL=C xfs_fsr -t "$GLOBAL_FSR_TIMEOUT_SEC" -v "$dev" || rc=$?
     out_detail "$(t detail_global_output "$(printable "$(tr '\n' ' ' < "$out" | tr -s ' ' | cut -c1-300)")")" DEBUG
     read -r done_n already_n < <(awk '/extents before/ { ok++ } /already fully/ { skip++ }
          END { print ok + 0, skip + 0 }' "$out")

@@ -137,7 +137,7 @@ parse_filefrag() {
 
 # Nombre d'extents d'un fichier (vide si illisible)
 file_extents() {
-    filefrag "$1" 2>/dev/null | parse_filefrag | cut -f1
+    LC_ALL=C filefrag "$1" 2>/dev/null | parse_filefrag | cut -f1
 }
 
 # Âge du fichier en minutes depuis la dernière modification

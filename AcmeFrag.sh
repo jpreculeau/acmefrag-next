@@ -10,10 +10,9 @@
 
 set -Eeuo pipefail
 
-# Locale : on ne force plus LC_ALL (la langue des messages se lit dans LC_ALL,
-# LC_MESSAGES, LANG : voir lib/i18n.sh). Seul le tri reste fixe (LC_COLLATE=C) ;
-# les étapes qui trient ou comptent en octets posent elles-mêmes LC_ALL=C.
-export LC_COLLATE=C
+# Locale : on ne force plus LC_ALL (la langue des messages se lit dans --lang,
+# ACMEFRAG_LANG, LC_ALL, LC_MESSAGES, LANG : voir lib/i18n.sh). Les étapes dont la
+# sortie est lue ou triée (filefrag, xfs_fsr, tri du CSV) posent elles-mêmes LC_ALL=C.
 
 readonly ACMEFRAG_VERSION="4.1.2"
 # readlink -f : fonctionne aussi via un lien symbolique (/usr/local/bin/acmefrag)
@@ -236,6 +235,10 @@ parse_args() {
     for a in "$@"; do
         [[ "${prev:-}" == --lang && ( "$a" == fr || "$a" == en ) ]] && UI_LANG="$a"
         [[ "$a" == -- ]] && break
+        # la valeur d'une autre option (--config --lang : un fichier nommé « --lang ») n'est pas une option
+        case "$prev" in
+            --config|--format|-s|--threshold|--seuil|-t|--top|-e|--min-extents) prev=""; continue ;;
+        esac
         prev="$a"
     done
     prev=""
@@ -312,7 +315,11 @@ resolve_mode() {
 ensure_root() {
     (( EUID == 0 )) && return 0
     command -v sudo >/dev/null 2>&1 || die "$EXIT_DEPENDENCY" "$(t err_need_root_no_sudo)"
-    exec sudo -- "$ACMEFRAG_SELF" "$@"
+    # sudo remet l'environnement à zéro (env_reset) : la langue résolue ici, dans le
+    # processus de l'utilisateur, voyage en --lang (sauf si l'utilisateur l'a donné).
+    local -a lang_args=(--lang "$(detect_lang)") a
+    for a in "$@"; do [[ "$a" == -- ]] && break; [[ "$a" == --lang ]] && lang_args=(); done
+    exec sudo -- "$ACMEFRAG_SELF" "${lang_args[@]}" "$@"
 }
 
 apply_qos() {

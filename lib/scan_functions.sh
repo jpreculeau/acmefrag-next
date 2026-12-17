@@ -70,7 +70,7 @@ _scan_extents() {
     # n'est pas bloquant pour un scan, d'où le `|| true` sur la seule étape xargs.
     find "$target" -xdev -type f -size +0 "${excl[@]}" -printf '%D:%i %n %s %p\0' \
         | _dedupe_inodes "$links" "$stats" \
-        | { xargs -0 -r filefrag 2>>"$errs" || true; } \
+        | { LC_ALL=C xargs -0 -r filefrag 2>>"$errs" || true; } \
         | parse_filefrag \
         | ST="$stats" awk -F'\t' '{ total++ } $1 >= 2 { print }
                                    END { printf "total\t%d\n", total >> ENVIRON["ST"] }'

@@ -16,10 +16,12 @@
 #     printf arguments, never pasted into the format, and extra arguments are
 #     dropped (the format is never repeated). A missing key prints the key
 #     itself and writes one WARN to the log per key.
-#     Language: --lang, then LC_ALL, LC_MESSAGES, LANG (first non-empty value):
-#     a value starting with "en" gives English, anything else (C, POSIX, de_DE,
-#     nothing) gives French. There is no ACMEFRAG_LANG: it is not a configuration
-#     key, so it is not a reserved name and none was added.
+#     Language: --lang, then ACMEFRAG_LANG, LC_ALL, LC_MESSAGES, LANG (first
+#     non-empty value): a value starting with "en" gives English, anything else
+#     (fr, C, POSIX, de_DE, nothing) gives French. ACMEFRAG_LANG is an environment
+#     variable, not a configuration key. sudo may reset the environment, so the
+#     relaunch under sudo passes the language resolved in the user's process as
+#     "--lang fr|en" (unless --lang was given).
 #     The catalogue is loaded once per run, at the start of parse_args (after a
 #     pre-scan of --lang), so even a usage error is written in the right language.
 #     As root, the catalogue and help files go through the same trust check as
@@ -41,10 +43,13 @@
 #     format, et les arguments en trop sont ignorés (le format n'est jamais
 #     répété). Une clé absente affiche la clé et écrit un WARN au journal, une
 #     fois par clé.
-#     Langue : --lang, puis LC_ALL, LC_MESSAGES, LANG (première valeur non
-#     vide) : une valeur qui commence par « en » donne l'anglais, tout le reste
-#     (C, POSIX, de_DE, rien) le français. Pas d'ACMEFRAG_LANG : ce n'est pas
-#     une clé de configuration, donc pas un nom réservé, et on n'en a pas ajouté.
+#     Langue : --lang, puis ACMEFRAG_LANG, LC_ALL, LC_MESSAGES, LANG (première
+#     valeur non vide) : une valeur qui commence par « en » donne l'anglais, tout
+#     le reste (fr, C, POSIX, de_DE, rien) le français. ACMEFRAG_LANG est une
+#     variable d'environnement, pas une clé de configuration. sudo peut remettre
+#     l'environnement à zéro : la relance sous sudo transmet donc la langue
+#     résolue dans le processus de l'utilisateur en « --lang fr|en » (sauf si
+#     --lang était donné).
 #     Le catalogue est chargé une fois par exécution, au début de parse_args
 #     (après une lecture préalable de --lang) : une erreur d'usage est déjà dans
 #     la bonne langue. En root, le catalogue et les fichiers d'aide passent le
@@ -72,12 +77,12 @@ declare -gA MSG=() MSG_FR=() I18N_MISSING=()
 I18N_LANG="" I18N_LOADED="" I18N_FR_LOADED=""
 
 # EN: Sets variable $1 to fr|en: UI_LANG (--lang), then the first non-empty of
-#     LC_ALL, LC_MESSAGES, LANG; "en..." gives en, anything else fr.
+#     ACMEFRAG_LANG, LC_ALL, LC_MESSAGES, LANG; "en..." gives en, anything else fr.
 # FR: Pose la variable $1 à fr|en : UI_LANG (--lang), puis la première valeur non
-#     vide de LC_ALL, LC_MESSAGES, LANG ; « en… » donne en, le reste fr.
+#     vide de ACMEFRAG_LANG, LC_ALL, LC_MESSAGES, LANG ; « en… » donne en, le reste fr.
 _i18n_lang_to() {
     local _il_v
-    for _il_v in "${UI_LANG:-}" "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+    for _il_v in "${UI_LANG:-}" "${ACMEFRAG_LANG:-}" "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
         [[ -n "$_il_v" ]] || continue
         if [[ "$_il_v" == en* ]]; then printf -v "$1" '%s' en; else printf -v "$1" '%s' fr; fi
         return 0
@@ -93,7 +98,8 @@ detect_lang() { local _dl; _i18n_lang_to _dl; printf '%s\n' "$_dl"; }
 # FR: Refus d'amorçage (le catalogue est inutilisable) : français, sur stderr, code 8.
 _i18n_refuse() {
     local why="${UNTRUSTED_WHY:-}"
-    [[ -n "$why" ]] || why="n est pas de confiance"
+    [[ -n "$why" ]] || why=$'n\'est pas de confiance'
+
     printf '   ❌ Refus : %s %s (voir README, « Sécurité »).\n' "$1" "$why" >&2
     exit "${EXIT_UNTRUSTED:-8}"
 }
@@ -154,7 +160,13 @@ _t_format() {
     if [[ -z "${_tf_tbl[$_tf_key]+x}" ]]; then
         if [[ -z "${I18N_MISSING[$_tf_key]+x}" ]]; then
             I18N_MISSING[$_tf_key]=1
-            log_write WARN "message catalogue: missing key: $_tf_key"
+            # EN: t often runs in a $(...) subshell, whose I18N_MISSING is lost: the
+            #     log itself tells whether this run already reported the key.
+            # FR: t tourne souvent dans un sous-shell $(...) dont I18N_MISSING est perdu :
+            #     c'est le journal qui dit si cette exécution a déjà signalé la clé.
+            _tf_s="missing key: ${_tf_key} (run ${LOG_OWNER_PID:-0})"
+            grep -qF -- "$_tf_s" "${LOG_FILE:-/dev/null}" 2>/dev/null \
+                || log_write WARN "message catalogue: $_tf_s"
         fi
         printf -v "$_tf_var" '%s' "$_tf_key"
         return 0
@@ -205,6 +217,7 @@ t_fr_to() {
 i18n_print_file() {
     local f="${I18N_DIR}/$1.${I18N_LANG:-fr}.txt" line
     [[ -r "$f" ]] || f="${I18N_DIR}/$1.fr.txt"
+    [[ -r "$f" ]] || die "$EXIT_ERROR" "$(t err_help_missing "$f")"
     if is_root && ! root_may_use "$f"; then _i18n_refuse "$f"; fi
     while IFS= read -r line || [[ -n "$line" ]]; do printf '%s\n' "$line"; done < "$f"
 }

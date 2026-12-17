@@ -24,6 +24,7 @@ help_title=ACMEFRAG v%s — Smart XFS + EXT4 defragmenter
 err_need_uint=%s expects an integer (got: '%s')
 err_need_choice=%s expects one of: %s (got: '%s')
 err_config_needs_file=--config expects a file
+err_help_missing=Help file not found: %s
 err_unknown_option=Unknown option: %s (see --help)
 err_n_is_dry_run="-n" now means --dry-run; to limit to %s files, use -t %s
 err_one_target=Only one target directory is accepted (%s, %s)
@@ -67,7 +68,7 @@ out_todo_fmt=To do: %s
 # --- Configuration
 err_cfg_bool=%s: %s must be true, false, yes, no, 1 or 0 (value: '%s')
 where_cli=command-line option
-where_env=variable %s
+where_env=environment variable %s
 warn_cfg_bad_line=%s:%s: line ignored (expected KEY=value)
 warn_cfg_unknown_key=%s:%s: unknown key ignored: %s
 err_cfg_missing=Configuration file not found or unreadable: %s
@@ -110,7 +111,7 @@ todo_fs_unsupported=Target an XFS or EXT4 directory.
 why_fs_supported=supported: %s
 warn_root_fs_allowed=The target is on the root filesystem (allowed by ALLOW_ROOT_FS).
 err_root_fs=%s is on the root filesystem: refused.
-todo_root_fs=Mount the disk, or allow the root with ALLOW_ROOT_FS.
+todo_root_fs=Mount the disk, or allow the root filesystem with ALLOW_ROOT_FS.
 why_root_fs=the disk may not be mounted
 err_ro=%s is mounted read-only.
 todo_ro=Remount it read-write (mount -o remount,rw).
