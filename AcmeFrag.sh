@@ -52,6 +52,32 @@ unset _bv_found _bv_exit
 
 set -Eeuo pipefail
 
+# PATH explicite, avant tout contrôle d'outil. Les outils de défragmentation et de
+# santé (filefrag, xfs_fsr, e4defrag, smartctl, xfs_db, e2freefrag) sont dans
+# /usr/sbin sous Debian ; or le PATH d'un crontab de root est /usr/bin:/bin, et celui
+# d'un utilisateur peut ne pas contenir sbin.
+#  - root : PATH fixe, celui de l'appelant est ignoré (un PATH hostile ne désigne
+#    jamais un outil lancé en root) ;
+#  - autre compte : PATH de l'appelant gardé, /usr/local/sbin, /usr/sbin et /sbin
+#    ajoutés à la fin s'ils manquent (sudo, lui, utilise son secure_path).
+# $1 = EUID, $2 = PATH de l'appelant, $3 = dossiers à ajouter (ACMEFRAG_TEST_SBIN,
+# essais seulement : il ne change jamais le PATH de root).
+compute_safe_path() {
+    local out="$2" d
+    local -a dirs=()
+    if [[ "$1" == 0 ]]; then
+        printf '%s\n' "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        return 0
+    fi
+    IFS=: read -ra dirs <<< "$3"
+    for d in "${dirs[@]}"; do
+        case ":${out}:" in *":${d}:"*) ;; *) out="${out:+${out}:}${d}" ;; esac
+    done
+    printf '%s\n' "$out"
+}
+PATH=$(compute_safe_path "$EUID" "${PATH:-}" "${ACMEFRAG_TEST_SBIN-/usr/local/sbin:/usr/sbin:/sbin}")
+export PATH
+
 # Locale : on ne force plus LC_ALL (la langue des messages se lit dans --lang,
 # ACMEFRAG_LANG, LC_ALL, LC_MESSAGES, LANG : voir lib/i18n.sh). Les étapes dont la
 # sortie est lue ou triée (filefrag, xfs_fsr, tri du CSV) posent elles-mêmes LC_ALL=C.
@@ -91,39 +117,50 @@ path_trusted() {
     done
 }
 
+# Toute consultation de l'annuaire (getent) passe par ce délai : un annuaire réseau
+# qui ne répond pas ne doit jamais bloquer root.
+_getent() { timeout --kill-after=5 10 getent "$@"; }
+
 # Groupe $1 privé au compte $2 : aucun membre déclaré, et aucun autre compte
 # ne l'a pour groupe principal (un groupe partagé comme « users » ne l'est pas).
 # Sans getent, ou si la liste des comptes est illisible : groupe refusé.
 _private_group() {
     local members others
     command -v getent >/dev/null 2>&1 || return 1
-    members=$(getent group "$1" 2>/dev/null | cut -d: -f4)
-    others=$(getent passwd 2>/dev/null | awk -F: -v g="$1" -v u="$2" '$4 == g && $3 != u { n++ } END { print n + 0 }') \
+    members=$(_getent group "$1" 2>/dev/null | cut -d: -f4)
+    others=$(_getent passwd 2>/dev/null | awk -F: -v g="$1" -v u="$2" '$4 == g && $3 != u { n++ } END { print n + 0 }') \
         || return 1                                        # pipefail : échec de getent
     [[ -z "$members" && "$others" == 0 ]]
 }
 
-# Comptes de confiance en root, "uid gid" : l'utilisateur sudo, et son groupe
-# s'il lui est privé, seulement si AcmeFrag lui appartient (clone personnel
-# lancé par sudo : il pourrait de toute façon tout faire en root) ; sinon root
-# seul (installation root, cron, règle sudoers limitée à AcmeFrag).
-trusted_owner() {
-    local gid
+# Comptes de confiance en root : pose TRUSTED_UID et TRUSTED_GID. L'utilisateur
+# sudo, et son groupe s'il lui est privé, seulement si AcmeFrag lui appartient (clone
+# personnel lancé par sudo : il pourrait de toute façon tout faire en root) ; sinon
+# root seul (installation root, cron, règle sudoers limitée à AcmeFrag). Calculé une
+# fois par exécution (et par couple SUDO_UID/SUDO_GID) : l'énumération des comptes
+# coûte cher et root_may_use est appelé une vingtaine de fois par passage.
+TRUSTED_UID="" TRUSTED_GID="" _TRUSTED_KEY=""
+_trusted_owner_load() {
+    local key="${SUDO_UID:-}|${SUDO_GID:-}" gid
+    [[ "$_TRUSTED_KEY" != "$key" ]] || return 0
     if [[ "${SUDO_UID:-}" =~ ^[0-9]+$ && "$(stat -c %u -- "$ACMEFRAG_SELF" 2>/dev/null)" == "$SUDO_UID" ]]; then
         gid="${SUDO_GID:-}"; [[ "$gid" =~ ^[0-9]+$ ]] && _private_group "$gid" "$SUDO_UID" || gid=0
-        printf '%s %s\n' "$SUDO_UID" "$gid"
+        TRUSTED_UID="$SUDO_UID" TRUSTED_GID="$gid"
     else
-        printf '0 0\n'
+        TRUSTED_UID=0 TRUSTED_GID=0
     fi
+    _TRUSTED_KEY="$key"
 }
+
+# « uid gid » des comptes de confiance, sur la sortie standard
+trusted_owner() { _trusted_owner_load; printf '%s %s\n' "$TRUSTED_UID" "$TRUSTED_GID"; }
 
 # Root peut-il charger, lire ou écrire $1 sans risque ($2 = parent : voir
 # path_trusted) ? Hors root : toujours.
 root_may_use() {
     (( EUID == 0 )) || return 0
-    local uid gid
-    read -r uid gid < <(trusted_owner)
-    path_trusted "$1" "$uid" "$gid" "${2:-}"
+    _trusted_owner_load
+    path_trusted "$1" "$TRUSTED_UID" "$TRUSTED_GID" "${2:-}"
 }
 
 # Raison d'un refus de confiance, pour le seul refus d'amorçage ci-dessous (avant
@@ -137,7 +174,7 @@ readonly EXIT_UNTRUSTED=8
 for _f in "$ACMEFRAG_SELF" "${ACMEFRAG_HOME}/lib/common.sh" "${ACMEFRAG_HOME}/lib/i18n.sh" \
           "${ACMEFRAG_HOME}/lib/config.sh" "${ACMEFRAG_HOME}/lib/output.sh"; do
     root_may_use "$_f" || {
-        printf '   ❌ Refus : %s %s (voir docs/acmefrag.fr.md, « Sécurité »).\n' "$_f" "$UNTRUSTED_WHY" >&2
+        printf '   ✗ Refus : %s %s (voir docs/acmefrag.fr.md, « Sécurité »).\n' "$_f" "$UNTRUSTED_WHY" >&2
         exit "$EXIT_UNTRUSTED"
     }
 done
@@ -172,7 +209,8 @@ _state_resolve() {
     fi
     _state_system_dir
     [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] || return 0
-    home=$(timeout 10 getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6) || home=""
+    sudo_home_load
+    home="$SUDO_HOME"
     if [[ "$home" != /* ]]; then
         STATE_NOTE=$(t state_home_missing "$SUDO_USER")
         return 0
@@ -203,7 +241,7 @@ _state_system_dir() {
     fi
 }
 
-# Dossier d'état, sur la sortie standard
+# Dossier d'état, sur la sortie standard (aide des tests : le programme lit STATE_DIR)
 state_dir() { local STATE_DIR STATE_NOTE STATE_FATAL; _state_resolve; printf '%s\n' "$STATE_DIR"; }
 
 # Après la configuration : résout STATE_DIR et le défaut de REPORT_DIR
@@ -211,7 +249,10 @@ state_dir() { local STATE_DIR STATE_NOTE STATE_FATAL; _state_resolve; printf '%s
 resolve_state_paths() {
     _state_resolve
     [[ -z "$STATE_FATAL" ]] || die "$EXIT_UNTRUSTED" "$(t state_refused "$STATE_FATAL")"
-    [[ -z "$STATE_NOTE" ]] || _config_warn "$(t state_fallback "$STATE_DIR" "$STATE_NOTE")"
+    # Repli structurel (AcmeFrag appartient à root, lancé par sudo : le cas normal d'une
+    # installation root) : pas d'avertissement à chaque passage. Une ligne INFO au
+    # journal ; le verdict final donne de toute façon l'emplacement du journal.
+    [[ -z "$STATE_NOTE" ]] || config_log_only INFO "$(t state_fallback "$STATE_DIR" "$STATE_NOTE")"
     if [[ -z "$REPORT_DIR" && -n "$STATE_DIR" ]]; then
         REPORT_DIR="${STATE_DIR}/reports"
         CONFIG_ORIGIN[REPORT_DIR]=default
@@ -251,7 +292,7 @@ print_help() {
 # ==============================================================================
 CLI_TARGET="" CLI_MODE="" CLI_SEUIL="" CLI_TOP="" CLI_MIN_EXT=""
 CLI_DRY_RUN="" CLI_FORCE_SSD="" CLI_NO_MONITOR="" CLI_NO_QOS=""
-CLI_HEALTH="" CLI_FORCE_HEALTH="" CLI_CONFIG="" CLI_PRINT_CONFIG=""
+CLI_HEALTH="" CLI_FORCE_HEALTH="" CLI_CONFIG="" CLI_PRINT_CONFIG="" CLI_QOS_APPLIED=""
 # Options communes : lues et validées ici, leurs effets viennent avec la console
 # (VERBOSITY, CLI_NO_COLOR), les messages (UI_LANG, vide = automatique) et le bilan
 # (OUTPUT_FORMAT).
@@ -297,6 +338,7 @@ parse_args() {
             --force-health|--force-sante) CLI_FORCE_HEALTH=true ;;
             --no-monitor)       CLI_NO_MONITOR=true ;;
             --no-qos)           CLI_NO_QOS=true ;;
+            --qos-applied)      CLI_QOS_APPLIED=true ;;   # interne : posé par apply_qos au relancement
             --config)           [[ -n "${2:-}" ]] || die "$EXIT_USAGE" "$(t err_config_needs_file)"
                                 CLI_CONFIG="$2"; shift; vt=1 ;;
             --print-config)     CLI_PRINT_CONFIG=true ;;
@@ -368,13 +410,39 @@ ensure_root() {
     exec sudo -- "$ACMEFRAG_SELF" "${lang_args[@]}" "$@"
 }
 
+# Le relancement sous nice/ionice est signalé par l'argument interne --qos-applied
+# (jamais par une variable d'environnement : un cron ou un script qui l'exporterait
+# sauterait le bridage). Le bandeau, lui, ne se fie pas à ce marqueur : qos_describe
+# lit les valeurs réellement en vigueur.
 apply_qos() {
     is_true "$QOS_ENABLE" || return 0
-    [[ -n "${ACMEFRAG_QOS_APPLIED:-}" ]] && return 0
-    export ACMEFRAG_QOS_APPLIED=1
+    [[ -z "$CLI_QOS_APPLIED" ]] || return 0
     local -a prio=(nice -n "$QOS_NICE")
     command -v ionice >/dev/null 2>&1 && prio+=(ionice -c "$QOS_IO_CLASS")
-    exec "${prio[@]}" "$ACMEFRAG_SELF" "$@"
+    exec "${prio[@]}" "$ACMEFRAG_SELF" --qos-applied "$@"
+}
+
+# Texte du bandeau : le bridage tel qu'il est vraiment (nice du processus et classe
+# d'E/S lue par ionice), pas tel qu'il a été demandé.
+qos_describe() {
+    local cur io cls=""
+    is_true "$QOS_ENABLE" || { t qos_off; return 0; }
+    cur=$(nice 2>/dev/null) || cur=""
+    if command -v ionice >/dev/null 2>&1; then
+        io=$(ionice -p "$$" 2>/dev/null) || io=""
+        case "$io" in
+            idle*) cls=3 ;; best-effort*) cls=2 ;; realtime*) cls=1 ;;
+        esac
+        if [[ "$cur" == "$QOS_NICE" && "$cls" == "$QOS_IO_CLASS" ]]; then
+            t qos_on "$QOS_NICE" "$QOS_IO_CLASS"
+        else
+            t qos_not_applied "${cur:-?}" "${cls:-?}"
+        fi
+    elif [[ "$cur" == "$QOS_NICE" ]]; then
+        t qos_on_cpu "$QOS_NICE"
+    else
+        t qos_not_applied "${cur:-?}" "-"
+    fi
 }
 
 # ==============================================================================
@@ -462,6 +530,7 @@ start_log() {
         root_may_use "$f" || die "$EXIT_UNTRUSTED" "$(t err_log_refused_untrusted "$f" "$(t untrusted_why)")"
     fi
     log_init "$f"
+    config_replay_log      # avertissements de la configuration, émis avant l'ouverture du journal
 }
 
 # En root, ne charger que du code qu'aucun autre compte (hors utilisateur sudo)
@@ -509,9 +578,17 @@ run_health_mode() {
 # Choix de la cible : CLI, sinon DEFAULT_TARGET ; en interactif, proposer les
 # montages détectés si aucune cible n'est configurée ou si elle n'est pas montée.
 resolve_target() {
-    local mode="$1" target="${CLI_TARGET:-$DEFAULT_TARGET}"
+    local mode="$1" target="${CLI_TARGET:-$DEFAULT_TARGET}" tdev rdev
+    if [[ -z "$CLI_TARGET" && -n "$target" && -d "$target" ]]; then
+        # findmnt muet ou en échec : on ne sait pas si la cible est sur le FS racine. Ce n'est
+        # pas « aucune cible » : refus de sécurité, comme les vérifications qui suivront.
+        tdev=$(fs_devno "$target"); rdev=$(fs_devno /)
+        if [[ -z "$tdev" || -z "$rdev" ]]; then
+            die "$EXIT_REFUSED" "$(t err_probe_timeout findmnt "$TIMEOUT_FINDMNT")" "$(t todo_probe_timeout)" "$(t why_probe_timeout)"
+        fi
+    fi
     if [[ -z "$CLI_TARGET" ]] \
-       && [[ -z "$target" || ! -d "$target" || "$(fs_devno "$target")" == "$(fs_devno /)" ]]; then
+       && [[ -z "$target" || ! -d "$target" || "${tdev:-}" == "${rdev:-}" ]]; then
         [[ "$mode" == interactive ]] || die "$EXIT_USAGE" "$(t err_no_target)"
         [[ -n "$target" ]] && warn "$(t warn_default_target_unavailable "$target")" >&2
         target=$(prompt_target_directory) || exit "$EXIT_USAGE"
@@ -572,7 +649,13 @@ main() {
     apply_cli_overrides
     resolve_state_paths
     validate_config || die "$EXIT_USAGE" "$(t err_cfg_invalid)"
-    if [[ -n "$CLI_PRINT_CONFIG" ]]; then config_print; exit "$EXIT_OK"; fi
+    if [[ -n "$CLI_PRINT_CONFIG" ]]; then
+        config_print
+        # En root, le fichier utilisateur peut être ignoré (non fiable) et /etc (0600) n'est
+        # lisible que par root : la vue d'un autre compte peut différer.
+        is_root || (( VERBOSITY < 1 )) || _out_line 2 "$(t print_config_note)"
+        exit "$EXIT_OK"
+    fi
 
     # Échouer tôt (avant sudo) si le mode auto n'a aucune cible ; sauf si la
     # configuration système, illisible avant sudo (0600), peut en définir une
@@ -608,7 +691,7 @@ main() {
     else out_info "$(t banner "$ACMEFRAG_VERSION" "$mode" "$(printable "$target")")"; fi
     if (( INTEL_THRESHOLD_MO == 0 )); then out_detail "$(t detail_threshold_off)"
     else out_detail "$(t detail_threshold "$INTEL_THRESHOLD_MO")"; fi
-    if [[ -n "${ACMEFRAG_QOS_APPLIED:-}" ]]; then qos=$(t qos_on "$QOS_NICE" "$QOS_IO_CLASS"); else qos=$(t qos_off); fi
+    qos=$(qos_describe)
     out_detail "$(t detail_dryrun_qos "$DRY_RUN" "$qos")"
 
     local checks_rc=0 step_sec

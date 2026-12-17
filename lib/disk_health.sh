@@ -137,7 +137,8 @@ _health_baseline() {
 _health_record() {
     local file="$1" state="$2" fd
     _health_path_safe "$file" && ( umask 077; mkdir -p -- "${file%/*}" ) && _health_path_safe "$file" || return 1
-    exec {fd}>>"$file" || return 1
+    # { } 2>/dev/null : le message d'erreur de bash nommerait le fichier (donc le numéro de série)
+    { exec {fd}>>"$file"; } 2>/dev/null || return 1
     flock -w 10 "$fd" || { exec {fd}>&-; return 1; }
     if [[ ! -s "$file" ]]; then
         (IFS=$'\t'; printf 'date\t%s\n' "${HEALTH_COLS[*]}") >&"$fd"
@@ -249,19 +250,22 @@ run_health_check() {
         _health_compare "" "$state"
     else
         file=$(_health_file "$serial")
-        _health_path_safe "$file" || { _health_unavailable hu_history_link "$file"; return; }
+        # Le numéro de série n'apparaît jamais dans les messages du niveau par défaut ni dans
+        # la ligne BILAN (lue et envoyée par mail) : seul le DOSSIER de l'historique y figure.
+        # Chemin complet (donc série) : -v et journal seulement.
+        _health_path_safe "$file" || { out_detail "$(t detail_history_file "$file")"; _health_unavailable hu_history_link "${file%/*}/"; return; }
         out_detail "   $(t info_serial "$serial" "$file")"   # série : console à partir de -v seulement, journal toujours
         _health_compare "$(_health_last "$file")" "$state"
         _health_record "$file" "$state" || written=false
     fi
     if (( ${#HEALTH_ALERTS[@]} > 0 )); then
-        $written || warn "$(t warn_history_not_written "$file")"
+        $written || { out_detail "$(t detail_history_file "$file")"; warn "$(t warn_history_not_written "${file%/*}/")"; }
         local msg; printf -v msg '%s ; ' "${HEALTH_ALERTS[@]}"
         t_fr_to msg bilan_alerts "${msg% ; }"
         out_final "$msg"
         return "$EXIT_HEALTH_ALERT"
     fi
-    $written || { _health_unavailable hu_history_unwritable "$file"; return; }
+    $written || { out_detail "$(t detail_history_file "$file")"; _health_unavailable hu_history_unwritable "${file%/*}/"; return; }
     t_fr_to msg bilan_ok "${state%%$'\t'*}"
     out_final "$msg"
 }

@@ -16,8 +16,10 @@
 # Copyright (C) 2026 Jean-Philippe Reculeau — voir LICENSE
 ################################################################################
 
-# Origin of each key: default|/etc|user|env|cli|--config
-# Origine de chaque clé. (-g : ce fichier est sourcé depuis une fonction)
+# EN: Origin of each key: default|/etc|user|env|cli|--config
+#     (-g: this file is sourced from inside a function)
+# FR: Origine de chaque clé : default|/etc|user|env|cli|--config
+#     (-g : ce fichier est sourcé depuis une fonction)
 declare -gA CONFIG_ORIGIN=()
 
 # Result of kv_parse_line / Résultat de kv_parse_line
@@ -53,24 +55,52 @@ kv_parse_line() {
     KV_KEY="$key" KV_VALUE="$value"
 }
 
-# Warning on stderr (stdout stays clean for --print-config)
-# Avertissement sur stderr (stdout reste propre pour --print-config)
-# EN: While CONFIG_QUIET is set (by main only: the process about to relaunch
-#     itself under sudo), warnings are buffered, not printed: they are shown
+# EN: Configuration messages, on stderr (stdout stays clean for --print-config).
+#     _config_warn [-s] MESSAGE follows the console rules of lib/output.sh: the
+#     "!" mark (no emoji), a warning is hidden by -q unless it is safety-related
+#     (-s: a file ignored because it is not trusted), and every message is also
+#     written to the log, once the log is open (config_replay_log, called by
+#     start_log: the configuration is read before the log exists).
+#     config_log_only LEVEL MESSAGE: log line only, no console (a structural fact
+#     that is not worth a warning on every run).
+#     While CONFIG_QUIET is set (by main only: the process about to relaunch
+#     itself under sudo), console lines are buffered, not printed: they are shown
 #     once, by the process that does the work. If the process exits before the
 #     relaunch (exec skips the EXIT trap), config_flush_warnings prints them.
-# FR: Si CONFIG_QUIET (posé par main seulement : processus sur le point de se
-#     relancer sous sudo), les avertissements sont mis en tampon : affichés une
-#     fois par le processus qui travaille, ou par config_flush_warnings si le
+# FR: Messages de configuration, sur stderr (stdout reste propre pour
+#     --print-config). _config_warn [-s] MESSAGE suit les règles de lib/output.sh :
+#     la marque « ! » (pas d'émoji), un avertissement est masqué par -q sauf s'il
+#     touche à la sécurité (-s : un fichier ignoré car non fiable), et tout
+#     message va aussi au journal dès qu'il est ouvert (config_replay_log, appelée
+#     par start_log : la configuration est lue avant que le journal existe).
+#     config_log_only NIVEAU MESSAGE : ligne de journal seulement, rien à la
+#     console (un fait structurel qui ne vaut pas un avertissement à chaque passage).
+#     Si CONFIG_QUIET (posé par main seulement : processus sur le point de se
+#     relancer sous sudo), les lignes de console sont mises en tampon : affichées
+#     une fois par le processus qui travaille, ou par config_flush_warnings si le
 #     processus sort avant la relance (exec n'exécute pas le trap EXIT).
-CONFIG_WARN_BUF=()
+CONFIG_WARN_BUF=() CONFIG_LOG_BUF=()
 _config_warn() {
-    local msg; printf -v msg '   ⚠️  %s' "$*"
+    local safety=false msg
+    if [[ "${1:-}" == -s ]]; then safety=true; shift; fi
+    CONFIG_LOG_BUF+=("WARN $*")
+    $safety || (( ${VERBOSITY:-1} >= 1 )) || return 0
+    _out_status warn
+    _out_paint 2 "$_OUT_COLOR" "$_OUT_MARK $*"
+    msg="$_OUT_P"
     if [[ -n "${CONFIG_QUIET:-}" ]]; then CONFIG_WARN_BUF+=("$msg"); else printf '%s\n' "$msg" >&2; fi
 }
+config_log_only() { CONFIG_LOG_BUF+=("$1 $2"); }
 config_flush_warnings() {
     (( ${#CONFIG_WARN_BUF[@]} == 0 )) || printf '%s\n' "${CONFIG_WARN_BUF[@]}" >&2
     CONFIG_WARN_BUF=()
+}
+# EN: Writes the buffered messages to the log (once: the buffer is emptied).
+# FR: Écrit les messages en tampon au journal (une fois : le tampon est vidé).
+config_replay_log() {
+    local line
+    for line in "${CONFIG_LOG_BUF[@]}"; do log_write "${line%% *}" "${line#* }"; done
+    CONFIG_LOG_BUF=()
 }
 
 # Running as root? Isolated so tests can stub it. / Isolé pour les tests.
@@ -136,17 +166,32 @@ _config_read_file() {  # file origin
     done < "$file"
 }
 
+# EN: Home directory of SUDO_USER, looked up once per run (one getent, under a
+#     timeout: a network directory that hangs must not block root). Sets
+#     SUDO_HOME (empty if unknown). Call it in the main shell, not in $(...), so
+#     that the cached answer survives. The only place that asks the directory.
+# FR: Dossier personnel de SUDO_USER, cherché une fois par exécution (un seul
+#     getent, sous délai : un annuaire réseau muet ne doit pas bloquer root). Pose
+#     SUDO_HOME (vide si inconnu). À appeler dans le shell principal, pas dans
+#     $(...), pour que la réponse gardée en mémoire survive. Seul endroit qui
+#     interroge l'annuaire.
+SUDO_HOME="" _SUDO_HOME_FOR=""
+sudo_home_load() {
+    local who="${SUDO_USER:-}"
+    [[ "$_SUDO_HOME_FOR" != "$who" ]] || return 0
+    SUDO_HOME=$(_getent passwd "$who" 2>/dev/null | cut -d: -f6) || SUDO_HOME=""
+    _SUDO_HOME_FOR="$who"
+}
+
 # User file: the one of SUDO_USER under sudo, else XDG or ~/.config.
 # ACMEFRAG_USER_CONF is for tests only (like ACMEFRAG_SYSTEM_CONF).
 # Fichier utilisateur : celui de SUDO_USER sous sudo, sinon XDG ou ~/.config.
 # ACMEFRAG_USER_CONF sert aux tests seulement (comme ACMEFRAG_SYSTEM_CONF).
 config_user_file() {
-    local home
     if [[ -n "${ACMEFRAG_USER_CONF:-}" ]]; then printf '%s\n' "$ACMEFRAG_USER_CONF"; return 0; fi
     if is_root && [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
-        # Même délai que dans AcmeFrag.sh : lib/common.sh (run_with_timeout) n'est pas encore chargé ici
-        home=$(timeout --kill-after=5 10 getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6) || home=""
-        [[ -n "$home" ]] && printf '%s\n' "$home/.config/acmefrag/acmefrag.conf"
+        sudo_home_load       # no-op when config_load already did it / déjà fait par config_load
+        [[ -n "$SUDO_HOME" ]] && printf '%s\n' "$SUDO_HOME/.config/acmefrag/acmefrag.conf"
         return 0
     fi
     if [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
@@ -164,6 +209,9 @@ config_load() {
     local flag_file="${1:-}" key var f userconf
     config_set_defaults
     for key in "${CONFIG_KEYS[@]}"; do CONFIG_ORIGIN[$key]=default; done
+    # one lookup in this shell: the $(config_user_file) subshell below reuses it
+    # une recherche dans ce shell : le sous-shell $(config_user_file) ci-dessous la réutilise
+    if is_root && [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then sudo_home_load; fi
 
     if [[ -n "$flag_file" ]]; then
         [[ -f "$flag_file" && -r "$flag_file" ]] \
@@ -181,7 +229,7 @@ config_load() {
             # FR: en root, un fichier utilisateur non fiable est ignoré, jamais
             #     approuvé ; /etc et --config gardent le code 8.
             if is_root && ! root_may_use "$userconf"; then
-                _config_warn "$(t warn_cfg_user_untrusted "$userconf")"
+                _config_warn -s "$(t warn_cfg_user_untrusted "$userconf")"
             else
                 _config_read_file "$userconf" user
             fi
@@ -206,7 +254,7 @@ config_set_cli() { _config_assign "$1" "$2" cli cli; }
 # One line per key: KEY=value  # origin (lists: space-separated)
 # Une ligne par clé : CLE=valeur  # origine (listes : séparées par des espaces)
 config_print() {
-    local key val ref
+    local key val
     for key in "${CONFIG_KEYS[@]}"; do
         if _config_in_list "$key" "${CONFIG_LIST_KEYS[@]}"; then
             local -n _arr="$key"       # nameref: an empty list is fine under set -u

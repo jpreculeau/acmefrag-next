@@ -100,7 +100,7 @@ _i18n_refuse() {
     local why="${UNTRUSTED_WHY:-}"
     [[ -n "$why" ]] || why=$'n\'est pas de confiance'
 
-    printf '   ❌ Refus : %s %s (voir docs/acmefrag.fr.md, « Sécurité »).\n' "$1" "$why" >&2
+    printf '   ✗ Refus : %s %s (voir docs/acmefrag.fr.md, « Sécurité »).\n' "$1" "$why" >&2
     exit "${EXIT_UNTRUSTED:-8}"
 }
 
@@ -134,7 +134,7 @@ i18n_load() {
     local lang="$1"
     I18N_LOADED=1 I18N_LANG="$lang"
     _i18n_read "${I18N_DIR}/${lang}.msg" MSG && return 0
-    printf '   ⚠️  Catalogue de messages illisible : %s/%s.msg\n' "$I18N_DIR" "$lang" >&2
+    printf '   ! Catalogue de messages illisible : %s/%s.msg\n' "$I18N_DIR" "$lang" >&2
     [[ "$lang" == fr ]] && return 0
     I18N_LANG=fr
     _i18n_read "${I18N_DIR}/fr.msg" MSG || true

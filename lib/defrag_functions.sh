@@ -18,7 +18,13 @@ CHILD_PID=""     # outil en cours (arrêté par on_interrupt : il ignore SIGINT 
 # l'outil. xfs_fsr et e4defrag tolèrent l'interruption (échange atomique).
 run_watched() {
     local out="$1" rc=0; shift
-    "$@" > "$out" 2>&1 &
+    # L'outil n'hérite ni du fd 3 (lecture du CSV par process_csv_rows) ni du fd du bilan
+    # JSON (> 2 seulement : 1 est la sortie standard, jamais fermée ici).
+    if [[ "${JSON_FD:-1}" =~ ^[0-9]+$ ]] && (( JSON_FD > 2 )); then
+        "$@" > "$out" 2>&1 3<&- {JSON_FD}>&- &
+    else
+        "$@" > "$out" 2>&1 3<&- &
+    fi
     CHILD_PID=$!
     while kill -0 "$CHILD_PID" 2>/dev/null; do
         if monitor_should_stop; then
@@ -99,14 +105,10 @@ _file_report() {
     esac
 }
 
-# EN: Builds _DF_PREFIX = "[time] (size) name" for file $1 (size $2 bytes). The name
-#     is cut by CHARACTER (45 at most, "..." after 42), never in the middle of a
-#     UTF-8 sequence: in a non-UTF-8 locale it is cut under LC_ALL=C.UTF-8 when
-#     that locale exists, otherwise left whole (it is only a display).
-# FR: Construit _DF_PREFIX = « [heure] (taille) nom » pour le fichier $1 (taille
-#     $2 octets). Le nom est coupé par CARACTÈRE (45 au plus, « ... » après 42),
-#     jamais au milieu d'une séquence UTF-8 : hors locale UTF-8 il est coupé sous
-#     LC_ALL=C.UTF-8 si cette locale existe, sinon laissé entier (simple affichage).
+# Construit _DF_PREFIX = « [heure] (taille) nom » pour le fichier $1 (taille
+# $2 octets). Le nom est coupé par CARACTÈRE (45 au plus, « ... » après 42),
+# jamais au milieu d'une séquence UTF-8 : hors locale UTF-8 il est coupé sous
+# LC_ALL=C.UTF-8 si cette locale existe, sinon laissé entier (simple affichage).
 DF_UTF8=""
 _df_prefix() {
     local path="$1" bytes="$2" name now cut=true

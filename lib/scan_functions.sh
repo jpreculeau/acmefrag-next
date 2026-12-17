@@ -136,11 +136,19 @@ _scan_link_dirs_prepare() {
 # fichier qui reçoit les messages d'erreur de filefrag (défaut : écartés).
 _scan_extents() {
     local target="$1" links="$2" stats="$3" errs="${4:-/dev/null}"
-    local -a excl=()
+    local -a excl=() race=()
     mapfile -d '' -t excl < <(_find_exclude_args)
+    # Sur un disque actif, un fichier qui disparaît entre la lecture du dossier et son
+    # stat fait sortir find en 1 : -ignore_readdir_race (GNU find) le tolère. Là où
+    # l'option n'existe pas, le code de sortie de find ne doit de toute façon pas arrêter
+    # la passe (pipefail + set -e + piège ERR) : le code est noté dans le fichier des
+    # statistiques (le tube ne porte que des données), scan_filesystem avertit une fois
+    # et la liste obtenue reste utilisée.
+    find "$target" -maxdepth 0 -ignore_readdir_race >/dev/null 2>&1 && race=(-ignore_readdir_race)
     # `filefrag` sort en erreur (code != 0) dès qu'un fichier est illisible : ce
     # n'est pas bloquant pour un scan, d'où le `|| true` sur la seule étape xargs.
-    find "$target" -xdev -type f -size +0 "${excl[@]}" -printf '%D:%i %n %s %p\0' \
+    { find "$target" "${race[@]}" -xdev -type f -size +0 "${excl[@]}" -printf '%D:%i %n %s %p\0' \
+        || { printf 'findrc\t%s\n' "$?" >> "$stats"; true; }; } \
         | _dedupe_inodes "$links" "$stats" \
         | { LC_ALL=C xargs -0 -r filefrag 2>>"$errs" || true; } \
         | parse_filefrag \
@@ -187,7 +195,7 @@ _scan_report_errors() {
 
 # Scan complet -> CSV. $1 = cible, $2 = fichier CSV
 scan_filesystem() {
-    local target="$1" csv="$2" tmp stats links list errs total multi shared a b shown
+    local target="$1" csv="$2" tmp stats links list errs total multi shared a b shown find_rc
     step_begin
     printable_to shown "$target"
     out_title "$(t title_scan "$(fs_type "$target")" "$shown")"
@@ -209,6 +217,8 @@ scan_filesystem() {
     multi=$(scan_stat multi "$stats"); shared=$(scan_stat shared "$stats")
     SCAN_LINKS_SKIPPED=$(scan_stat links "$stats")
     : "${multi:=0}" "${shared:=0}" "${SCAN_LINKS_SKIPPED:=0}"
+    find_rc=$(scan_stat findrc "$stats")
+    [[ -z "$find_rc" ]] || warn "$(t warn_scan_find "$find_rc")"
     while IFS=$'\t' read -r a b; do
         printable_to a "$a"; printable_to b "$b"
         out_detail "$(t detail_link_seen "$a" "$b")"

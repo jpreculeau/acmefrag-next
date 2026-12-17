@@ -10,6 +10,8 @@ ROOT=$(mktemp -d)
 trap 'rm -rf "$ROOT"' EXIT
 tar -C "$SOURCE" --exclude=./.git --exclude=./local.conf --exclude=./reports -cf - . | tar -C "$ROOT" -xf -
 export ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF=/nonexistent LC_ALL=C.UTF-8
+# Aucun dossier sbin ajouté au PATH par AcmeFrag.sh pendant les essais : un outil retiré du PATH reste absent
+export ACMEFRAG_TEST_SBIN=
 # Faux sudo en tête du PATH : un lancement qui atteindrait `exec sudo` ne doit
 # jamais devenir root (sudo effacerait ACMEFRAG_SYSTEM_CONF). Appels notés.
 SUDO_LOG="$ROOT/.faux-sudo/appels"; mkdir -p "$ROOT/.faux-sudo"; : > "$SUDO_LOG"
@@ -329,6 +331,25 @@ reset_smart; AILLEURS="$ROOT/.ailleurs"; mkdir -p "$AILLEURS"; ln -s "$AILLEURS"
 check "dossier health/ en lien symbolique refusé -> code 13" eq "$HC_RC" 13
 check "dossier health/ en lien : rien écrit ailleurs" eq "$(ls -A "$AILLEURS")" ""
 rm -rf "$AILLEURS" "$STATE_DIR/health"
+# --- I2 : le numéro de série n'est jamais sur la console par défaut ni dans le BILAN
+mesure_v1() { HC_OUT=$(VERBOSITY=1 run_health_check /mnt/X 2>&1); HC_RC=$?; }
+reset_smart; mkdir -p "$STATE_DIR/health"; ln -s "$REPORT_DIR/cible" "$HIST"; mesure_v1
+check "I2 historique en lien : code 13" eq "$HC_RC" 13
+check "I2 historique en lien : numéro de série absent de la sortie par défaut" not grep -q TEST123 <<< "$HC_OUT"
+check "I2 historique en lien : le dossier de l'historique est cité" grep -q "$STATE_DIR/health/" <<< "$HC_OUT"
+HC_V2=$(VERBOSITY=2 run_health_check /mnt/X 2>&1)
+check "I2 historique en lien : chemin complet à partir de -v" grep -q "$HIST" <<< "$HC_V2"
+reset_smart; mkdir -p "$STATE_DIR/health"; chmod 500 "$STATE_DIR/health"; mesure_v1
+check "I2 dossier non inscriptible : code 13" eq "$HC_RC" 13
+check "I2 dossier non inscriptible : numéro de série absent de la sortie par défaut" not grep -q TEST123 <<< "$HC_OUT"
+check "I2 dossier non inscriptible : ligne BILAN présente, sans numéro de série" eq "$(grep 'BILAN SANTÉ' <<< "$HC_OUT" | grep -vc TEST123)" 1
+chmod 700 "$STATE_DIR/health"
+reset_smart; mkdir -p "$STATE_DIR/health"; chmod 500 "$STATE_DIR/health"; smart_out 's/result: PASSED/result: FAILED!/'; FAKE_SMART_RC=8 mesure_v1
+check "I2 alerte + historique non écrit : code 12" eq "$HC_RC" 12
+check "I2 alerte + historique non écrit : avertissement présent" grep -q "$STATE_DIR/health/" <<< "$HC_OUT"
+check "I2 alerte + historique non écrit : numéro de série absent" not grep -q TEST123 <<< "$HC_OUT"
+chmod 700 "$STATE_DIR/health"; reset_smart; rm -rf "$STATE_DIR/health"
+
 reset_smart; smart_out '/^Serial Number:/d'; mesure
 check "série illisible : mesure sans historique -> code 0" eq "$HC_RC" 0
 check "série illisible : aucun historique partagé" not test -e "$STATE_DIR/health"
@@ -869,8 +890,10 @@ check "ancien dossier reports du code : un avertissement, rien supprimé" \
     bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; out=\$(XDG_STATE_HOME=/xdg resolve_state_paths 2>&1); [[ \$out == *\"$ROOT/reports n'est plus utilisé\"* && \$(grep -c . <<< \"\$out\") -eq 1 && -f '$ROOT/reports/ancien.csv' ]]"
 rm -rf "$ROOT/reports"
 check "pas d'ancien dossier reports : aucun avertissement" eq "$(XDG_STATE_HOME=/xdg bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; resolve_state_paths" 2>&1)" ""
-check "repli /var/log/acmefrag : une ligne d'avertissement avec la raison" \
-    bash -c "$(stsrc "[[ \$1 != '$ST' ]]"); PATH='$ST/bin':\$PATH SUDO_USER=sudo; out=\$(resolve_state_paths 2>&1); [[ \$(grep -c . <<< \"\$out\") -eq 1 && \$out == *'/var/log/acmefrag'* ]]"
+check "repli /var/log/acmefrag : aucun avertissement à la console (cas normal d'une installation root)" \
+    bash -c "$(stsrc "[[ \$1 != '$ST' ]]"); PATH='$ST/bin':\$PATH SUDO_USER=sudo; out=\$(resolve_state_paths 2>&1); [[ -z \$out ]]"
+check "repli /var/log/acmefrag : une ligne INFO au journal avec la raison, une seule fois" \
+    bash -c "$(stsrc "[[ \$1 != '$ST' ]]"); PATH='$ST/bin':\$PATH SUDO_USER=sudo; resolve_state_paths; log_init '$ST/repli.log'; config_replay_log; config_replay_log; [[ \$(grep -c ' INFO .*/var/log/acmefrag' '$ST/repli.log') -eq 1 ]]"
 
 echo "dossiers d'état : création, confiance"
 check "dossiers créés en 0700 (état, rapports)" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; STATE_DIR='$ST/n/etat'; REPORT_DIR='$ST/n/etat/reports'; umask 022; require_state_dirs; [[ \$(stat -c %a '$ST/n/etat') == 700 && \$(stat -c %a '$ST/n/etat/reports') == 700 ]]"
@@ -1743,10 +1766,10 @@ no_hardcoded() {  # no_hardcoded DOSSIER FICHIER… : lignes « fichier:n: texte
 }
 # Exceptions : (fichier, motif du texte) ; chacune est un contrat machine, un amorçage avant le chargement du catalogue, ou un texte de structure du journal.
 declare -a HC_ALLOWED=(   # « fichier|début exact du texte »
-    'AcmeFrag.sh|   ❌ Refus : '                      # amorçage : refus de confiance avant tout chargement (le catalogue n'est pas encore lisible)
+    'AcmeFrag.sh|   ✗ Refus : '                      # amorçage : refus de confiance avant tout chargement (le catalogue n'est pas encore lisible)
     'AcmeFrag.sh|AcmeFrag: bash 4.4 ou plus récent requis'  # amorçage : bash trop ancien, une ligne FR+EN avant tout chargement (pas de catalogue)
-    'lib/i18n.sh|   ❌ Refus : '                      # amorçage : catalogue ou aide non fiable (le catalogue n'est pas utilisable)
-    'lib/i18n.sh|   ⚠️  Catalogue de messages illisible'  # amorçage : catalogue illisible, repli sur le français
+    'lib/i18n.sh|   ✗ Refus : '                      # amorçage : catalogue ou aide non fiable (le catalogue n'est pas utilisable)
+    'lib/i18n.sh|   ! Catalogue de messages illisible'  # amorçage : catalogue illisible, repli sur le français
     'lib/i18n.sh|message catalogue: '    # journal : clé absente (diagnostic du catalogue lui-même, pas un message d'usage)
     'lib/security_checks.sh|filefrag findmnt'        # noms d'outils à chercher dans le PATH (données, pas un message)
 )
@@ -2055,7 +2078,8 @@ check "smart_poll_warn_once : bilan des relevés sautés en fin de surveillance"
 check "smart_poll_warn_once : jamais de demande d'arrêt" not test -e "$MT/stop"
 
 # getent borné, ancien chemin de journal retiré des docs
-check "getent : appelé sous timeout (lib/config.sh)" eq "$(grep -n 'getent passwd' "$ROOT/lib/config.sh" | grep -vc 'timeout')" 0
+check "getent : jamais appelé directement (tout passe par _getent)" eq "$(grep -nE '(^|[^_[:alnum:]])getent[[:space:]]+(passwd|group)' "$ROOT/AcmeFrag.sh" "$ROOT"/lib/*.sh | grep -vc ':[[:space:]]*#')" 0
+check "getent : _getent est sous timeout --kill-after=5 10" grep -q 'timeout --kill-after=5 10 getent' "$ROOT/AcmeFrag.sh"
 check "docs : plus de <state>/reports/acmefrag_<date>.log" not grep -rq 'acmefrag_<' "$ROOT/docs"
 check "run_with_timeout : --foreground (Ctrl+C atteint l'outil)" grep -q 'timeout --foreground --kill-after=5' "$ROOT/lib/common.sh"
 rm -rf "$TO"
@@ -2085,6 +2109,142 @@ check "example_conf_matches_defaults : clés et défauts identiques (écarts :${
 extra=$(grep -oE '^# [A-Z][A-Z0-9_]*=' "$EX" 2>/dev/null | sed -e 's/^# //' -e 's/=$//' | while read -r k; do _config_is_key "$k" || printf '%s ' "$k"; done)
 check "example_conf_matches_defaults : aucune clé inconnue (${extra})" test -z "$extra"
 check "example_conf_matches_defaults : aucune ligne active (tout est commenté)" not grep -qE '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=' "$EX"
+
+echo "vague de corrections finales"
+FW="$ROOT/.fw"; mkdir -p "$FW/bin" "$FW/sbin"
+: > "$FW/vide.conf"
+# --- PATH explicite (outils de /usr/sbin)
+check "compute_safe_path : root -> PATH fixe, celui de l'appelant ignoré" \
+    eq "$(compute_safe_path 0 /tmp/evil:/usr/bin /x)" "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+check "compute_safe_path : hors root -> PATH gardé, sbin ajoutés à la fin" \
+    eq "$(compute_safe_path 1000 /usr/bin:/bin /usr/local/sbin:/usr/sbin:/sbin)" "/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"
+check "compute_safe_path : hors root -> pas de doublon, ordre de l'appelant gardé" \
+    eq "$(compute_safe_path 1000 /usr/sbin:/usr/bin /usr/local/sbin:/usr/sbin:/sbin)" "/usr/sbin:/usr/bin:/usr/local/sbin:/sbin"
+check "compute_safe_path : hors root, liste vide -> PATH inchangé" eq "$(compute_safe_path 1000 /usr/bin:/bin '')" "/usr/bin:/bin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$FW/sbin/filefrag"; chmod +x "$FW/sbin/filefrag"
+sudo_avant=$(wc -l < "$SUDO_LOG")
+check "PATH sans sbin : filefrag trouvé dans le dossier ajouté -> pas de code 3 (relance sudo atteinte)" \
+    eq "$(rc_of run_nopath filefrag env ACMEFRAG_TEST_SBIN="$FW/sbin" "$ROOT/AcmeFrag.sh" /x --auto --dry-run)" 97
+check "PATH sans sbin : le faux sudo a bien été atteint" eq "$(( $(wc -l < "$SUDO_LOG") - sudo_avant ))" 1
+head -n "$sudo_avant" "$SUDO_LOG" > "$FW/sudo.base"; cat "$FW/sudo.base" > "$SUDO_LOG"   # témoin vérifié : retiré du journal d'isolation
+check "PATH sans sbin ni dossier ajouté : filefrag absent -> code 3" \
+    eq "$(rc_of run_nopath filefrag env ACMEFRAG_TEST_SBIN= "$ROOT/AcmeFrag.sh" /x --auto --dry-run)" 3
+
+# --- I4 : find qui sort en erreur (fichier disparu pendant le parcours) ne coupe pas la passe
+FZ="$FW/find"; mkdir -p "$FZ/bin" "$FZ/cible"; : > "$FZ/appels"
+cat > "$FZ/bin/find" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$FZ/appels"
+case " \$* " in *" -maxdepth 0 "*) [[ -z "\${FIND_NO_RACE:-}" ]] || [[ " \$* " != *" -ignore_readdir_race "* ]] ;  exit \$? ;; esac
+printf '1:1 1 100 %s\0' "$FZ/cible/a.bin"
+exit "\${FIND_RC:-0}"
+EOF
+chmod +x "$FZ/bin/find"
+scan_rc() {   # $1 = code de find ; set -Eeuo pipefail comme le vrai programme
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set -Eeuo pipefail; trap 'exit 1' ERR; LOG_OK=false; VERBOSITY=1
+        PATH='$FZ/bin':\$PATH FIND_RC=$1 scan_filesystem '$FZ/cible' '$FZ/r.csv'; echo FIN" 2>&1
+}
+out=$(scan_rc 1)
+check "I4 find sort en 1 : la passe continue jusqu'au bout" grep -q '^FIN$' <<< "$out"
+check "I4 find sort en 1 : un avertissement nomme le code" grep -q 'find a rendu le code 1' <<< "$out"
+out=$(scan_rc 0)
+check "I4 find sort en 0 : aucun avertissement" not grep -q 'find a rendu' <<< "$out"
+check "I4 find : -ignore_readdir_race demandé quand il est pris en charge" grep -q -- '-ignore_readdir_race -xdev' "$FZ/appels"
+: > "$FZ/appels"; FIND_NO_RACE=1 scan_rc 0 >/dev/null
+check "I4 find sans -ignore_readdir_race : l'option n'est pas passée au parcours" not grep -q -- '-ignore_readdir_race -xdev' "$FZ/appels"
+mkdir -p "$FZ/vrai"; printf 'x' > "$FZ/vrai/f.bin"
+check "I4 vrai find : l'option est acceptée (le scan réussit)" \
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set -Eeuo pipefail; LOG_OK=false; scan_filesystem '$FZ/vrai' '$FZ/v.csv' >/dev/null 2>&1"
+
+# --- ACMEFRAG_QOS_APPLIED hérité : n'empêche plus le bridage ; le bandeau dit la vérité
+QZ="$FW/qos"; mkdir -p "$QZ/bin"; : > "$QZ/appels"
+printf '#!/usr/bin/env bash\nprintf "nice %%s\\n" "$*" >> "%s"\nexit 0\n' "$QZ/appels" > "$QZ/bin/nice"
+chmod +x "$QZ/bin/nice"
+qos_run() {   # $1 = préambule, puis apply_qos --auto /x ; nice est un bouchon qui note ses arguments
+    : > "$QZ/appels"
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; PATH='$QZ/bin':\$PATH; QOS_ENABLE=true QOS_NICE=19 QOS_IO_CLASS=3; $1; apply_qos --auto /x" >/dev/null 2>&1
+}
+ACMEFRAG_QOS_APPLIED=1 qos_run ':'
+check "ACMEFRAG_QOS_APPLIED hérité de l'environnement : le bridage est quand même appliqué" grep -q '^nice -n 19' "$QZ/appels"
+check "relancement sous nice : marqueur interne --qos-applied en argument" grep -q -- '--qos-applied --auto /x' "$QZ/appels"
+qos_run 'CLI_QOS_APPLIED=true'
+check "marqueur --qos-applied : pas de second relancement" eq "$(wc -c < "$QZ/appels")" 0
+qos_run 'QOS_ENABLE=false'
+check "QOS_ENABLE=false : pas de relancement" eq "$(wc -c < "$QZ/appels")" 0
+check "parse_args : --qos-applied accepté et noté" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; parse_args --qos-applied --auto /x; [[ \$CLI_QOS_APPLIED == true && \$CLI_MODE == auto ]]"
+# shellcheck disable=SC2016  # développé par le faux outil
+printf '#!/usr/bin/env bash\necho "${FAKE_NICE:-0}"\n' > "$QZ/bin/nice"
+# shellcheck disable=SC2016  # développé par le faux outil
+printf '#!/usr/bin/env bash\necho "${FAKE_IONICE:-none: prio 4}"\n' > "$QZ/bin/ionice"
+chmod +x "$QZ/bin/ionice"
+qos_text() { bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; PATH='$QZ/bin':\$PATH; QOS_ENABLE=${1:-true} QOS_NICE=19 QOS_IO_CLASS=3; qos_describe"; }
+check "bandeau : nice et classe d'E/S réellement en vigueur -> « nice 19 + ionice -c3 »" eq "$(FAKE_NICE=19 FAKE_IONICE=idle qos_text)" "nice 19 + ionice -c3"
+check "bandeau : bridage demandé mais pas en vigueur -> non appliqué, valeurs réelles" eq "$(FAKE_NICE=0 FAKE_IONICE='none: prio 4' qos_text)" "non appliquée (nice 0, classe d'E/S ?)"
+check "bandeau : nice bon mais E/S non idle -> non appliqué" eq "$(FAKE_NICE=19 FAKE_IONICE='best-effort: prio 4' qos_text)" "non appliquée (nice 19, classe d'E/S 2)"
+check "bandeau : QOS_ENABLE=false -> désactivée" eq "$(FAKE_NICE=19 FAKE_IONICE=idle qos_text false)" "désactivée"
+check "bandeau : la variable d'environnement ne change rien au bandeau" eq "$(ACMEFRAG_QOS_APPLIED=1 FAKE_NICE=0 FAKE_IONICE=none qos_text)" "non appliquée (nice 0, classe d'E/S ?)"
+
+# --- getent : une consultation par exécution, sous délai
+GZ="$FW/getent"; mkdir -p "$GZ/bin"; : > "$GZ/appels"
+# shellcheck disable=SC2016  # développé par le faux outil
+printf '#!/usr/bin/env bash\necho "$*" >> "%s"\ncase "$1" in group) echo "g:x:$2:" ;; passwd) if [[ -n "${2:-}" ]]; then echo "u:x:1000:1000::/home/faux:/bin/sh"; fi ;; esac\n' "$GZ/appels" > "$GZ/bin/getent"
+chmod +x "$GZ/bin/getent"
+out=$(bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; PATH='$GZ/bin':\$PATH; SUDO_UID=$(id -u) SUDO_GID=$(id -g)
+    for i in 1 2 3 4 5 6; do _trusted_owner_load; done; echo \"\$TRUSTED_UID \$TRUSTED_GID\"")
+check "trusted_owner : l'annuaire n'est consulté qu'une fois (groupe + comptes) pour 6 appels" eq "$(wc -l < "$GZ/appels")" 2
+check "trusted_owner : résultat inchangé (utilisateur sudo propriétaire du code, groupe privé)" eq "$out" "$(id -u) $(id -g)"
+: > "$GZ/appels"
+out=$(bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; PATH='$GZ/bin':\$PATH; SUDO_USER=u
+    sudo_home_load; sudo_home_load; sudo_home_load; echo \"\$SUDO_HOME\"")
+check "sudo_home_load : un seul getent pour trois appels" eq "$(wc -l < "$GZ/appels")" 1
+check "sudo_home_load : dossier personnel lu" eq "$out" /home/faux
+: > "$GZ/appels"
+bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; PATH='$GZ/bin':\$PATH; SUDO_USER=u SUDO_UID=$(id -u) SUDO_GID=$(id -g)
+    is_root() { return 0; }; root_may_use() { return 0; }
+    config_load '$FW/vide.conf' >/dev/null 2>&1; config_user_file >/dev/null; config_user_file >/dev/null; _state_resolve; _state_resolve" >/dev/null 2>&1
+check "config + état : le dossier personnel de SUDO_USER n'est demandé qu'une fois" eq "$(grep -c '^passwd u$' "$GZ/appels")" 1
+
+# --- _config_warn : règles de la console (pas d'émoji, -q, journal)
+printf 'INCONNUE=1\n' > "$FW/inconnue.conf"
+w=$(config_load "$FW/inconnue.conf" 2>&1 >/dev/null)
+check "_config_warn : marque « ! », aucun émoji" eq "$(grep -c '^! ' <<< "$w")/$(grep -c '⚠' <<< "$w")" "1/0"
+w=$(VERBOSITY=0; config_load "$FW/inconnue.conf" 2>&1 >/dev/null)
+check "_config_warn : -q masque un avertissement sans enjeu de sécurité" eq "$w" ""
+w=$(bash -c "$(rootsrc ru.conf); VERBOSITY=0; ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF='$CF/ru.conf' config_load" 2>&1 >/dev/null)
+check "_config_warn : -q n'efface pas l'avertissement de sécurité (fichier non fiable ignoré)" grep -q 'ru.conf ignoré' <<< "$w"
+bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; VERBOSITY=0; config_load '$FW/inconnue.conf' 2>/dev/null; log_init '$FW/cfg.log'; config_replay_log; config_replay_log"
+check "_config_warn : écrit au journal une fois qu'il est ouvert (même sous -q), une seule fois" eq "$(grep -c ' WARN .*INCONNUE' "$FW/cfg.log")" 1
+w=$(bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; CONFIG_QUIET=1; config_load '$FW/inconnue.conf'; config_flush_warnings" 2>&1)
+check "_config_warn : tampon CONFIG_QUIET rejoué avec la même marque" grep -q '^! ' <<< "$w"
+
+# --- --print-config : note hors root
+pc=$("$ROOT/AcmeFrag.sh" --print-config 2>&1 >/dev/null)
+check "print-config hors root : note sur stderr (vue du compte courant)" grep -q 'sudo acmefrag --print-config' <<< "$pc"
+check "print-config : la note ne pollue pas stdout" eq "$("$ROOT/AcmeFrag.sh" --print-config 2>/dev/null | grep -c '^Note')" 0
+check "print-config -q : pas de note" eq "$("$ROOT/AcmeFrag.sh" --print-config -q 2>&1 >/dev/null)" ""
+
+# --- LOG_WRITES / LOG_SIZE hostiles : lib/output.sh seul (le test mord si l'affectation redevient conditionnelle)
+LW="$FW/lw"; mkdir -p "$LW"
+# shellcheck disable=SC2016  # valeurs hostiles littérales
+LOG_WRITES='a[$(touch '"$LW"'/PWN)]' LOG_SIZE='a[$(touch '"$LW"'/PWN2)]' bash -c "source '$ROOT/lib/output.sh'; log_init '$LW/y.log'; log_write INFO a; log_write INFO b" >/dev/null 2>&1
+check "output.sh seul : LOG_WRITES / LOG_SIZE hostiles hérités : rien n'est exécuté" bash -c "! ls '$LW'/PWN* >/dev/null 2>&1"
+check "output.sh seul : le journal est tout de même écrit" eq "$(grep -c ' INFO ' "$LW/y.log")" 2
+
+# --- descripteurs : l'outil de défragmentation n'hérite ni du CSV (fd 3) ni du fd du bilan JSON
+FDT="$FW/fd"; mkdir -p "$FDT"
+# shellcheck disable=SC2016  # développé par l'outil de sonde
+printf '#!/usr/bin/env bash\nfor n in 3 "$1"; do [[ -e /proc/$$/fd/$n ]] && echo "open$n"; done\necho done\n' > "$FDT/sonde.sh"; chmod +x "$FDT/sonde.sh"
+bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; monitor_should_stop() { return 1; }
+    exec 3< '$ROOT/AcmeFrag.sh'; exec {JSON_FD}>&1
+    run_watched '$FDT/out' '$FDT/sonde.sh' \"\$JSON_FD\"" >/dev/null 2>&1
+check "run_watched : l'outil n'hérite ni du fd 3 ni du fd du bilan JSON" eq "$(tr '\n' ' ' < "$FDT/out")" "done "
+
+# --- CI : droits minimaux
+check "CI : permissions: contents: read" bash -c "grep -qE '^permissions:' '$ROOT/.github/workflows/ci.yml' && grep -qE '^  contents: read' '$ROOT/.github/workflows/ci.yml'"
+
+# --- resolve_target : findmnt muet sur la cible par défaut -> refus de sécurité (10), pas « aucune cible » (2)
+check "resolve_target : findmnt sans réponse sur DEFAULT_TARGET -> code 10" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; CLI_TARGET=''; DEFAULT_TARGET='$FW'; fs_devno() { echo ''; }; (resolve_target auto) >/dev/null 2>&1; [[ \$? -eq 10 ]]"
+
 
 echo "isolation"
 check "aucun appel à sudo pendant les tests" eq "$(cat "$SUDO_LOG")" ""
