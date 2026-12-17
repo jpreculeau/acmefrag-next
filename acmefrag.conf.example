@@ -1,0 +1,113 @@
+# AcmeFrag configuration example / Exemple de configuration AcmeFrag
+#
+# EN: copy this file to /etc/acmefrag/acmefrag.conf (system) or to
+#     ${XDG_CONFIG_HOME:-~/.config}/acmefrag/acmefrag.conf (user), then
+#     uncomment and edit the lines you need. Every line below shows the default.
+#     The file is never sourced: only plain KEY=value lines are read.
+#     - "#" starts a comment only at the START of a line; after a value it is
+#       part of the value.
+#     - A list is written on one line, separated by spaces (no space inside an
+#       item, no glob expansion).
+#     - Booleans: true|false|yes|no|1|0.
+#     - Precedence: defaults < /etc file < user file < ACMEFRAG_<KEY>
+#       variables < command-line options. "--config FILE" replaces both files.
+#     - "acmefrag --print-config" shows every value and where it comes from.
+# FR: copiez ce fichier vers /etc/acmefrag/acmefrag.conf (système) ou vers
+#     ${XDG_CONFIG_HOME:-~/.config}/acmefrag/acmefrag.conf (utilisateur), puis
+#     décommentez et modifiez les lignes utiles. Chaque ligne montre le défaut.
+#     Le fichier n'est jamais sourcé : seules les lignes CLE=valeur sont lues.
+#     - « # » n'introduit un commentaire qu'en DÉBUT de ligne ; après une
+#       valeur, il en fait partie.
+#     - Une liste s'écrit sur une ligne, séparée par des espaces (pas d'espace
+#       dans un élément, aucun glob développé).
+#     - Booléens : true|false|yes|no|1|0.
+#     - Priorité : défauts < fichier /etc < fichier utilisateur < variables
+#       ACMEFRAG_<CLE> < options. « --config FICHIER » remplace les deux fichiers.
+#     - « acmefrag --print-config » montre chaque valeur et son origine.
+
+# --- Target / Cible ---------------------------------------------------------
+# Directory used when none is given on the command line (empty = none).
+# Dossier utilisé sans argument (vide = aucun). Example / exemple : /srv/data
+# DEFAULT_TARGET=
+# Allow the root filesystem (not recommended). / Autorise le FS racine (déconseillé).
+# ALLOW_ROOT_FS=false
+
+# --- Eligibility / Éligibilité ----------------------------------------------
+# Skip files whose average extent exceeds this size in MB (0 = process everything).
+# Ignore les fichiers dont l'extent moyen dépasse cette taille en Mo (0 = tout traiter).
+# INTEL_THRESHOLD_MO=4096
+# Minimum number of extents for a file to be processed (2 or more).
+# Nombre minimum d'extents pour traiter un fichier (2 ou plus).
+# DEFAULT_MIN_EXTENTS=2
+# Number of eligible files processed in auto mode (1 or more).
+# Nombre de fichiers éligibles traités en mode auto (1 ou plus).
+# DEFAULT_TOP_LIMIT=10
+# Skip files modified less than N minutes ago (write in progress).
+# Ignore les fichiers modifiés depuis moins de N minutes (écriture en cours).
+# MIN_FILE_AGE_MIN=60
+# Maximum duration of the global xfs_fsr pass, in seconds.
+# Durée maximale de la passe xfs_fsr globale, en secondes.
+# GLOBAL_FSR_TIMEOUT_SEC=10800
+# Patterns excluded from the scan (one line, space-separated).
+# Motifs exclus du scan (une ligne, séparés par des espaces).
+# SCAN_EXCLUDES=*.tmp *.part *.parts *.crdownload *~
+# Link directories (absolute or relative to the target): a multi-name file is measured under a name found elsewhere.
+# Dossiers de liens (absolus ou relatifs à la cible) : un fichier multi-noms est mesuré sous un nom situé ailleurs.
+# LINK_DIRS=
+
+# --- Reports / Rapports -----------------------------------------------------
+# CSV report directory, absolute path (empty = <state>/reports).
+# Dossier des rapports CSV, chemin absolu (vide = <état>/reports).
+# REPORT_DIR=
+# Delete CSV reports older than N days. / Supprime les rapports CSV de plus de N jours.
+# REPORT_MAX_AGE_DAYS=30
+
+# --- Safety / Sécurité ------------------------------------------------------
+# Allow SSD defragmentation (not recommended: wear, no gain).
+# Autorise la défragmentation d'un SSD (déconseillé : usure, aucun gain).
+# ALLOW_SSD_DEFRAG=false
+
+# --- Quality of service / Qualité de service ---------------------------------
+# Throttle CPU and I/O so the disk stays free for other uses.
+# Bride le CPU et les E/S pour laisser le disque aux autres usages.
+# QOS_ENABLE=true
+# CPU niceness, 0 to 19 (19 = lowest priority). / Gentillesse CPU, 0 à 19 (19 = priorité minimale).
+# QOS_NICE=19
+# I/O class: 3 = idle, 2 = best-effort, 1 = realtime. / Classe d'E/S : 3 = idle, 2 = best-effort, 1 = temps réel.
+# QOS_IO_CLASS=3
+
+# --- Monitor / Surveillance -------------------------------------------------
+# Watch SMART and temperatures during a run. / Surveille SMART et températures pendant un passage.
+# MONITOR_ENABLE=true
+# Seconds between two readings (1 or more). / Secondes entre deux relevés (1 ou plus).
+# MONITOR_INTERVAL_SEC=30
+# Reallocated sectors: absolute threshold that stops the run (0 = criterion off).
+# Secteurs réalloués : seuil absolu qui arrête le passage (0 = critère désactivé).
+# SMART_BAD_SECTOR_THRESHOLD=50
+# Reallocated sectors: increase during a run that stops it. / Secteurs réalloués : hausse pendant un passage qui l'arrête.
+# SMART_BAD_SECTOR_DRIFT_THRESHOLD=5
+# Disk temperature that stops the run, in degrees C. / Température du disque qui arrête le passage, en °C.
+# DISK_TEMP_THRESHOLD_C=60
+# System temperature that stops the run, in degrees C. / Température du système qui arrête le passage, en °C.
+# SYSTEM_TEMP_THRESHOLD_C=85
+# Stop the tool in progress when a threshold is reached. / Arrête l'outil en cours quand un seuil est atteint.
+# AUTO_STOP_ON_ALERT=true
+
+# --- Disk health / Santé du disque ------------------------------------------
+# --health alert when the disk temperature is strictly above this value, in degrees C.
+# Alerte de --health si la température du disque dépasse strictement cette valeur, en °C.
+# SMART_TEMP_ALERT_C=55
+# Days over which a rise of reallocated sectors blocks defragmentation (1 to 3650).
+# Jours sur lesquels une hausse des secteurs réalloués bloque la défragmentation (1 à 3650).
+# SMART_GUARD_DAYS=30
+
+# --- Timeouts of external commands, seconds (1 to 3600) / Délais des commandes externes, en secondes (1 à 3600) ---
+# smartctl: over the limit, --health exits with code 13. / smartctl : au-delà, --health sort en code 13.
+# TIMEOUT_SMART=20
+# xfs_db (free-space analysis). / xfs_db (analyse de l'espace libre).
+# TIMEOUT_XFS_DB=60
+# e2freefrag (free-space analysis). / e2freefrag (analyse de l'espace libre).
+# TIMEOUT_E2FREEFRAG=60
+# findmnt and lsblk: over the limit during safety checks, the run is refused (code 10).
+# findmnt et lsblk : au-delà pendant les contrôles de sécurité, le passage est refusé (code 10).
+# TIMEOUT_FINDMNT=10

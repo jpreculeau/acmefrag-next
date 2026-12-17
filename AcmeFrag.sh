@@ -56,7 +56,7 @@ set -Eeuo pipefail
 # ACMEFRAG_LANG, LC_ALL, LC_MESSAGES, LANG : voir lib/i18n.sh). Les étapes dont la
 # sortie est lue ou triée (filefrag, xfs_fsr, tri du CSV) posent elles-mêmes LC_ALL=C.
 
-readonly ACMEFRAG_VERSION="4.1.2"
+readonly ACMEFRAG_VERSION="5.0.0"
 # readlink -f : fonctionne aussi via un lien symbolique (/usr/local/bin/acmefrag)
 ACMEFRAG_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 readonly ACMEFRAG_HOME
@@ -137,7 +137,7 @@ readonly EXIT_UNTRUSTED=8
 for _f in "$ACMEFRAG_SELF" "${ACMEFRAG_HOME}/lib/common.sh" "${ACMEFRAG_HOME}/lib/i18n.sh" \
           "${ACMEFRAG_HOME}/lib/config.sh" "${ACMEFRAG_HOME}/lib/output.sh"; do
     root_may_use "$_f" || {
-        printf '   ❌ Refus : %s %s (voir README, « Sécurité »).\n' "$_f" "$UNTRUSTED_WHY" >&2
+        printf '   ❌ Refus : %s %s (voir docs/acmefrag.fr.md, « Sécurité »).\n' "$_f" "$UNTRUSTED_WHY" >&2
         exit "$EXIT_UNTRUSTED"
     }
 done

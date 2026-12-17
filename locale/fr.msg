@@ -35,7 +35,7 @@ warn_health_ignored=Ignoré avec --health (lecture seule) :%s
 
 # --- Confiance, état, verrou, journal / Trust, state, lock, log
 untrusted_why=n'appartient pas à un compte de confiance (root, ou l'utilisateur sudo si AcmeFrag lui appartient), est un lien symbolique ou est modifiable par un autre compte
-err_refused_untrusted=Refus : %s %s (voir README, « Sécurité »).
+err_refused_untrusted=Refus : %s %s (voir docs/acmefrag.fr.md, « Sécurité »).
 state_home_missing=dossier personnel de %s introuvable
 state_not_used=%s non utilisé : %s %s
 state_fatal=/var/log %s ; /var/lib %s

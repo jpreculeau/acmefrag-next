@@ -33,4 +33,4 @@ EXEMPLES
   acmefrag /srv/data --health        santé du disque (cron)
 
 Configuration, chemins (journal, rapports, verrou), règles de sécurité et
-codes de sortie : voir le README et docs/exit-codes.md.
+codes de sortie : voir docs/acmefrag.fr.md et docs/exit-codes.fr.md.

@@ -1837,7 +1837,8 @@ check "TIMEOUT_SMART/XFS_DB/E2FREEFRAG/FINDMNT : défauts 20 60 60 10" \
 for k in SMART XFS_DB E2FREEFRAG FINDMNT; do
     check "TIMEOUT_$k=0 -> code 2" eq "$(rc_quiet env "ACMEFRAG_TIMEOUT_$k=0" "$ROOT/AcmeFrag.sh" --auto --dry-run /x)" 2
     check "TIMEOUT_$k=abc -> code 2" eq "$(rc_quiet env "ACMEFRAG_TIMEOUT_$k=abc" "$ROOT/AcmeFrag.sh" --auto --dry-run /x)" 2
-    check "TIMEOUT_$k documenté dans le README" grep -q "TIMEOUT_$k" "$ROOT/README.md"
+    check "TIMEOUT_$k documenté (docs/acmefrag.md)" grep -q "TIMEOUT_$k" "$ROOT/docs/acmefrag.md"
+    check "TIMEOUT_$k documenté (docs/acmefrag.fr.md)" grep -q "TIMEOUT_$k" "$ROOT/docs/acmefrag.fr.md"
 done
 check "TIMEOUT_SMART=0 : message de validation nomme la clé" grep -q 'TIMEOUT_SMART' <<< "$(ACMEFRAG_TIMEOUT_SMART=0 "$ROOT/AcmeFrag.sh" --auto --dry-run /x </dev/null 2>&1)"
 echo "TIMEOUT_SMART=7" > "$TO/t.conf"
@@ -2056,6 +2057,32 @@ check "getent : appelé sous timeout (lib/config.sh)" eq "$(grep -n 'getent pass
 check "docs : plus de <state>/reports/acmefrag_<date>.log" not grep -rq 'acmefrag_<' "$ROOT/docs"
 check "run_with_timeout : --foreground (Ctrl+C atteint l'outil)" grep -q 'timeout --foreground --kill-after=5' "$ROOT/lib/common.sh"
 rm -rf "$TO"
+
+echo "exemple de configuration"
+# Chaque clé de la liste blanche a une ligne « # CLE=défaut » dans acmefrag.conf.example,
+# avec la valeur par défaut de config.sh ; aucune ligne active, aucune clé en trop.
+EX="$ROOT/acmefrag.conf.example"
+ex_mismatch=""
+if [[ -f "$EX" ]]; then
+    # Défauts pris dans un sous-shell neuf : les tests précédents ont pu modifier les variables
+    exdef=$( config_set_defaults
+        for k in "${CONFIG_KEYS[@]}"; do
+            if _config_in_list "$k" "${CONFIG_LIST_KEYS[@]}"; then
+                declare -n _ref="$k"; printf '%s=%s\n' "$k" "${_ref[*]-}"; unset -n _ref
+            else printf '%s=%s\n' "$k" "${!k}"; fi
+        done )
+    for k in "${CONFIG_KEYS[@]}"; do
+        n=$(grep -cE "^# ${k}=" "$EX")
+        got=$(grep -E "^# ${k}=" "$EX" | head -n1); got="${got#"# ${k}="}"
+        want=$(grep -E "^${k}=" <<< "$exdef"); want="${want#"${k}="}"
+        { [[ "$n" == 1 && "$got" == "$want" ]]; } || ex_mismatch+=" $k"
+    done
+else ex_mismatch=" (fichier absent)"; fi
+check "example_conf_matches_defaults : fichier présent" test -f "$EX"
+check "example_conf_matches_defaults : clés et défauts identiques (écarts :${ex_mismatch})" test -z "$ex_mismatch"
+extra=$(grep -oE '^# [A-Z][A-Z0-9_]*=' "$EX" 2>/dev/null | sed -e 's/^# //' -e 's/=$//' | while read -r k; do _config_is_key "$k" || printf '%s ' "$k"; done)
+check "example_conf_matches_defaults : aucune clé inconnue (${extra})" test -z "$extra"
+check "example_conf_matches_defaults : aucune ligne active (tout est commenté)" not grep -qE '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=' "$EX"
 
 echo "isolation"
 check "aucun appel à sudo pendant les tests" eq "$(cat "$SUDO_LOG")" ""

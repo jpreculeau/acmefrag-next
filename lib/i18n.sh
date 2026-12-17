@@ -100,7 +100,7 @@ _i18n_refuse() {
     local why="${UNTRUSTED_WHY:-}"
     [[ -n "$why" ]] || why=$'n\'est pas de confiance'
 
-    printf '   ❌ Refus : %s %s (voir README, « Sécurité »).\n' "$1" "$why" >&2
+    printf '   ❌ Refus : %s %s (voir docs/acmefrag.fr.md, « Sécurité »).\n' "$1" "$why" >&2
     exit "${EXIT_UNTRUSTED:-8}"
 }
 

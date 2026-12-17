@@ -33,4 +33,4 @@ EXAMPLES
   acmefrag /srv/data --health        disk health (cron)
 
 Configuration, paths (log, reports, lock), safety rules and exit codes:
-see the README and docs/exit-codes.md.
+see docs/acmefrag.md and docs/exit-codes.md.
