@@ -36,6 +36,16 @@ run_watched() {
     return "$rc"
 }
 
+# Code de sortie d'après les compteurs de session (hors arrêt par la surveillance,
+# traité par l'appelant) : aucun échec -> OK ; échecs et au moins un fichier traité
+# (défragmenté, déjà optimal ou simulé) -> PARTIAL ; que des échecs -> ERROR.
+# Rien d'éligible (aucun compteur) donne OK.
+session_exit_code() {
+    (( STAT_FAILED > 0 )) || return "$EXIT_OK"
+    (( STAT_OK + STAT_ALREADY + STAT_SIMULATED > 0 )) || return "$EXIT_ERROR"
+    return "$EXIT_PARTIAL"
+}
+
 # Éligibilité au filtre intelligent. $1 = octets, $2 = extents.
 # Éligible si taille moyenne d'un extent < INTEL_THRESHOLD_MO (0 = toujours).
 is_eligible() {

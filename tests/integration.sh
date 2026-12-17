@@ -92,11 +92,11 @@ test_fs() {
     check "$fs : fichier récent protégé" test "$(extents "$MNT/data/recent.bin")" -eq "$r0"
     check "$fs : journal écrit" test -s "$WORK/reports/acmefrag_$(date +%Y-%m-%d).log"
 
-    # Santé : un périphérique loop n'a pas de SMART -> mesure impossible (code 7), sans historique
-    rc=0; run_acme "$MNT" --sante || rc=$?
-    check "$fs : --sante sans SMART -> code 7" test "$rc" -eq 7
-    check "$fs : --sante : ligne de bilan" grep -q "BILAN SANTÉ : mesure impossible" "$WORK/out.log"
-    check "$fs : --sante : pas d'historique" test ! -e "$WORK/etat/health"
+    # Santé : un périphérique loop n'a pas de SMART -> mesure impossible (code 13), sans historique
+    rc=0; run_acme "$MNT" --health || rc=$?
+    check "$fs : --health sans SMART -> code 13" test "$rc" -eq 13
+    check "$fs : --health : ligne de bilan" grep -q "BILAN SANTÉ : mesure impossible" "$WORK/out.log"
+    check "$fs : --health : pas d'historique" test ! -e "$WORK/etat/health"
 
     # Menu interactif piloté par stdin : classement, bascule dry-run, TOP N, sélection, quitter
     rc=0
@@ -121,14 +121,14 @@ test_fs() {
     local rota="/sys/block/${LOOP#/dev/}/queue/rotational"
     if [[ "$(cat "$rota" 2>/dev/null)" == 0 ]] || { echo 0 > "$rota"; } 2>/dev/null; then
         rc=0; run_acme "$MNT" --dry-run --no-monitor || rc=$?
-        check "$fs : SSD refusé sans --force-ssd (code 3)" test "$rc" -eq 3
+        check "$fs : SSD refusé sans --force-ssd (code 10)" test "$rc" -eq 10
     else
         echo "  --   $fs : refus SSD non testé (rotational du loop non modifiable)"
     fi
     mount -o remount,ro "$MNT"
     rc=0; run_acme "$MNT" --dry-run --no-monitor --force-ssd || rc=$?
     mount -o remount,rw "$MNT"
-    check "$fs : montage en lecture seule refusé (code 3)" test "$rc" -eq 3
+    check "$fs : montage en lecture seule refusé (code 10)" test "$rc" -eq 10
 
     # Code ou configuration modifiable par un autre compte : refus en root (code 8)
     chmod o+w "$WORK/acmefrag/lib/common.sh"
@@ -141,10 +141,10 @@ test_fs() {
     check "$fs : fichier de configuration modifiable par tous refusé (code 8)" test "$rc" -eq 8
     chmod o+w "$WORK/reports"
     rc=0; run_acme "$MNT" --dry-run --no-monitor --force-ssd || rc=$?
-    rc2=0; run_acme "$MNT" --sante || rc2=$?
+    rc2=0; run_acme "$MNT" --health || rc2=$?
     chmod o-w "$WORK/reports"
     check "$fs : dossier de rapports modifiable par tous refusé (code 8)" test "$rc" -eq 8
-    check "$fs : --sante : dossier de rapports modifiable par tous refusé (code 8)" test "$rc2" -eq 8
+    check "$fs : --health : dossier de rapports modifiable par tous refusé (code 8)" test "$rc2" -eq 8
     mkdir -p "$WORK/ouvert"; chmod 777 "$WORK/ouvert"
     rc=0; env -u TERM ACMEFRAG_REPORT_DIR="$WORK/ouvert/x/reports" "$ACME" "$MNT" --dry-run --no-monitor --force-ssd </dev/null >/dev/null 2>&1 || rc=$?
     check "$fs : ancêtre modifiable par tous : refusé (code 8), rien créé dessous" test "$rc" -eq 8 -a ! -e "$WORK/ouvert/x"
@@ -185,9 +185,9 @@ test_fs() {
 # FS racine / non supporté : refus (code 8)
 rc=0; run_acme / --dry-run --no-monitor --force-ssd || rc=$?
 check "copie isolée : pas de local.conf de la machine" test ! -e "$(dirname "$ACME")/local.conf"
-check "racine refusée (code 3)" test "$rc" -eq 3
+check "racine refusée (code 10)" test "$rc" -eq 10
 rc=0; run_acme "$WORK/inexistant" --dry-run || rc=$?
-check "dossier inexistant refusé (code 3)" test "$rc" -eq 3
+check "dossier inexistant refusé (code 10)" test "$rc" -eq 10
 
 for fs in "${@:-xfs ext4}"; do
     for f in $fs; do test_fs "$f"; done

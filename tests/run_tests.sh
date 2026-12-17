@@ -158,7 +158,7 @@ check "local.conf : jamais lu" grep -qx 'DEFAULT_TARGET=  # default' <<< "$lc"
 check "aucun source ni eval sur la configuration" bash -c "! grep -nE '^[^#]*(\beval\b|\bsource\b)' '$ROOT/lib/config.sh'"
 
 echo "parse_args"
-parse_args /mnt/X -s 0 --dry-run --auto -n 3
+parse_args /mnt/X -s 0 --dry-run --auto -t 3
 check "cible"   eq "$CLI_TARGET" /mnt/X
 check "seuil 0" eq "$CLI_SEUIL" 0
 check "top 3"   eq "$CLI_TOP" 3
@@ -261,7 +261,7 @@ check "mesure identique -> code 0" eq "$HC_RC" 0
 check "historique : 2 mesures" eq "$(wc -l < "$HIST")" 3
 
 smart_out 's/(Reallocated_Sector_Ct .*)40$/\148/'; mesure
-check "hausse des réalloués -> code 6" eq "$HC_RC" 6
+check "hausse des réalloués -> code 12" eq "$HC_RC" 12
 check "évolution affichée 40 → 48" grep -q "40 → 48" <<< "$HC_OUT"
 mesure
 check "réalloués stables ensuite -> code 0" eq "$HC_RC" 0
@@ -269,47 +269,47 @@ check "réalloués stables ensuite -> code 0" eq "$HC_RC" 0
 for a in 196:7 197:0 198:0; do
     reset_smart; mesure
     smart_out "s/^(${a%%:*} .* )${a#*:}\$/\\1$(( ${a#*:} + 1 ))/"; mesure
-    check "hausse de l'attribut ${a%%:*} -> code 6" eq "$HC_RC" 6
+    check "hausse de l'attribut ${a%%:*} -> code 12" eq "$HC_RC" 12
 done
 reset_smart; mesure; smart_out 's/^ATA Error Count: 4/ATA Error Count: 6/'; mesure
-check "hausse des erreurs ATA -> code 6" eq "$HC_RC" 6
+check "hausse des erreurs ATA -> code 12" eq "$HC_RC" 12
 check "erreurs ATA 4 → 6" grep -q "4 → 6" <<< "$HC_OUT"
 reset_smart; mesure; smart_out 's/(UDMA_CRC_Error_Count .*)3$/\14/'; mesure
-check "hausse du CRC (199) -> code 6" eq "$HC_RC" 6
+check "hausse du CRC (199) -> code 12" eq "$HC_RC" 12
 check "CRC : piste câble/boîtier" grep -qi "câble" <<< "$HC_OUT"
 reset_smart; mesure; smart_out 's/(Raw_Read_Error_Rate .*)0$/\1999/'; mesure
 check "attribut 1 suivi sans alerte -> code 0" eq "$HC_RC" 0
 
 reset_smart; smart_out 's/- +40 \(Min/-       56 (Min/'; mesure
-check "température 56 °C > 55 -> code 6" eq "$HC_RC" 6
+check "température 56 °C > 55 -> code 12" eq "$HC_RC" 12
 SMART_TEMP_ALERT_C=60; mesure
 check "seuil de température configurable (60)" eq "$HC_RC" 0
 SMART_TEMP_ALERT_C=55
 
 reset_smart; smart_out 's/result: PASSED/result: FAILED!/'; FAKE_SMART_RC=8 mesure
-check "bilan FAILED, 1re fois -> code 6" eq "$HC_RC" 6
+check "bilan FAILED, 1re fois -> code 12" eq "$HC_RC" 12
 FAKE_SMART_RC=8 mesure
 check "bilan FAILED déjà connu -> code 0" eq "$HC_RC" 0
 check "FAILED connu rappelé au journal" grep -q "connu" <<< "$HC_OUT"
 smart_out 's/result: PASSED/result: FAILED!/' 's/(Reallocated_Sector_Ct .*)40$/\141/'
 FAKE_SMART_RC=8 mesure
-check "FAILED connu + hausse des réalloués -> code 6" eq "$HC_RC" 6
+check "FAILED connu + hausse des réalloués -> code 12" eq "$HC_RC" 12
 
 reset_smart; export FAKE_SMART_SAT=1; mesure
 check "boîtier externe (passerelle SATA) non reconnu : repli -d sat -> code 0" eq "$HC_RC" 0
 check "boîtier externe (passerelle SATA) : -d sat utilisé" grep -q -- "-d sat" "$FAKE_SMART_LOG"
 check "smart_args (surveillance) : -d sat détecté" eq "$(smart_args /dev/fake)" "-d sat"
 reset_smart; smart_out; FAKE_SMART_RC=2 mesure
-check "boîtier externe (passerelle SATA) illisible (sat compris) -> code 7" eq "$HC_RC" 7
+check "boîtier externe (passerelle SATA) illisible (sat compris) -> code 13" eq "$HC_RC" 13
 
 reset_smart; export FAKE_SMART_STANDBY=1; mesure
-check "disque en veille -> code 7 (mesure reportée)" eq "$HC_RC" 7
+check "disque en veille -> code 13 (mesure reportée)" eq "$HC_RC" 13
 check "disque en veille : jamais réveillé" not grep -qv -- "-n standby" "$FAKE_SMART_LOG"
 check "veille : pas d'historique" not test -e "$HIST"
 
 reset_smart
 PATH="$PATH_SANS_FAUX" mesure
-check "smartctl absent -> code 7" eq "$HC_RC" 7
+check "smartctl absent -> code 13" eq "$HC_RC" 13
 
 reset_smart; mesure; mesure; FAKE_SMART_SAT=1 mesure
 check "lecture seule : aucun auto-test SMART lancé" not grep -qE -- '(^| )(-t|--test|-X|--abort|-s|--smart|-o|-S)( |=|$)' "$FAKE_SMART_LOG"
@@ -317,17 +317,17 @@ check "lecture seule : aucun auto-test SMART lancé" not grep -qE -- '(^| )(-t|-
 reset_smart; smart_out 's#TEST123#../../x y#'; mesure
 check "n° de série assaini : fichier dans health/" test -f "$STATE_DIR/health/.._.._x_y.tsv"
 reset_smart; mkdir -p "$STATE_DIR/health"; ln -s "$REPORT_DIR/cible" "$HIST"; mesure
-check "historique en lien symbolique refusé -> code 7" eq "$HC_RC" 7
+check "historique en lien symbolique refusé -> code 13" eq "$HC_RC" 13
 check "lien symbolique : cible non écrite" not test -e "$REPORT_DIR/cible"
 reset_smart; AILLEURS="$ROOT/.ailleurs"; mkdir -p "$AILLEURS"; ln -s "$AILLEURS" "$STATE_DIR/health"; mesure
-check "dossier health/ en lien symbolique refusé -> code 7" eq "$HC_RC" 7
+check "dossier health/ en lien symbolique refusé -> code 13" eq "$HC_RC" 13
 check "dossier health/ en lien : rien écrit ailleurs" eq "$(ls -A "$AILLEURS")" ""
 rm -rf "$AILLEURS" "$STATE_DIR/health"
 reset_smart; smart_out '/^Serial Number:/d'; mesure
 check "série illisible : mesure sans historique -> code 0" eq "$HC_RC" 0
 check "série illisible : aucun historique partagé" not test -e "$STATE_DIR/health"
 reset_smart; smart_out '/self-assessment/d' '/^ *[0-9]+ [A-Z]/d' '/^ATA Error Count/d'; mesure
-check "ni bilan ni attribut (SMART désactivé) -> code 7" eq "$HC_RC" 7
+check "ni bilan ni attribut (SMART désactivé) -> code 13" eq "$HC_RC" 13
 check "ni bilan ni attribut : pas d'historique" not test -e "$HIST"
 
 echo "garde-fou santé avant défragmentation"
@@ -725,14 +725,14 @@ check "entier à zéro initial refusé (08)" not is_uint 08
 check "zéro seul accepté" is_uint 0
 check "-s 08 -> code 2" bash -c "'$ROOT/AcmeFrag.sh' /x -s 08 >/dev/null 2>&1; [[ \$? -eq 2 ]]"
 check "erreur inattendue -> code 1" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; (on_error 12 2 'sort x') 2>/dev/null; [[ \$? -eq 1 ]]"
-check "flock absent -> code 1 (pas « déjà en cours »)" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; REPORT_DIR='$MN'; (PATH=/nonexistent; acquire_lock) 2>/dev/null; [[ \$? -eq 1 ]]"
-# Quota -n : un fichier ignoré (récent) ne consomme pas la place d'un fichier traitable
+check "flock absent -> code 3 (dépendance, pas « déjà en cours »)" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; REPORT_DIR='$MN'; (PATH=/nonexistent; acquire_lock) 2>/dev/null; [[ \$? -eq 3 ]]"
+# Quota -t : un fichier ignoré (récent) ne consomme pas la place d'un fichier traitable
 mkdir -p "$MN/cible"; for f in r1 r2 vieux; do printf 'x' > "$MN/cible/$f.bin"; done
 touch -d '2 days ago' "$MN/cible/vieux.bin"
 printf '%s\n' "$CSV_HEADER" $'1\t9\t1B\t'"$MN/cible/r1.bin" $'1\t8\t1B\t'"$MN/cible/r2.bin" $'1\t7\t1B\t'"$MN/cible/vieux.bin" > "$MN/q.csv"
 STAT_SIMULATED=0 STAT_SKIPPED=0 DRY_RUN=true MIN_FILE_AGE_MIN=60 MONITOR_DIR=""
 process_csv_rows 1 2 "$MN/q.csv" "$MN/cible" > /dev/null 2>&1
-check "quota -n 1 : fichiers récents ignorés sans consommer le quota" eq "$STAT_SIMULATED" 1
+check "quota -t 1 : fichiers récents ignorés sans consommer le quota" eq "$STAT_SIMULATED" 1
 DRY_RUN=false
 # /etc/acmefrag.conf illisible avant sudo (0600) : ne pas conclure « aucune cible »
 mkdir -p "$MN/sudo"; printf '#!/usr/bin/env bash\necho appel >> %q\nexit 0\n' "$MN/sudo.log" > "$MN/sudo/sudo"; chmod +x "$MN/sudo/sudo"
@@ -885,6 +885,155 @@ check "nothing_written_in_code_dir : aucun fichier créé ni modifié dans le do
 check "nothing_written_in_code_dir : pas de dossier reports dans le code" not test -e "$CODE/reports"
 check "verrou : dans le dossier d'exécution, pas dans le dossier d'état" test -f "$ST/run/acmefrag.lock"
 rm -rf "$CODE"
+
+echo "ligne de commande commune et codes de sortie"
+# État de parse_args dans un processus à part (die y sort sans toucher aux tests)
+cli_state() {
+    bash -c 'source "$1"; shift; set +e +E; trap - ERR; parse_args "$@"
+        printf "T=%s M=%s S=%s P=%s E=%s D=%s SSD=%s NM=%s NQ=%s H=%s FH=%s C=%s PC=%s V=%s NC=%s F=%s L=%s\n" \
+            "$CLI_TARGET" "$CLI_MODE" "$CLI_SEUIL" "$CLI_TOP" "$CLI_MIN_EXT" "$CLI_DRY_RUN" "$CLI_FORCE_SSD" \
+            "$CLI_NO_MONITOR" "$CLI_NO_QOS" "$CLI_HEALTH" "$CLI_FORCE_HEALTH" "$CLI_CONFIG" "$CLI_PRINT_CONFIG" \
+            "$VERBOSITY" "$CLI_NO_COLOR" "$OUTPUT_FORMAT" "$UI_LANG"' _ "$ROOT/AcmeFrag.sh" "$@"
+}
+cli_field() { sed -n "s/.* $1=\([^ ]*\)\( .*\)\{0,1\}\$/\1/p" <<< "$2"; }
+for opt in -q --quiet -v --verbose --no-color "--lang fr" "--lang en" "--format text" "--format json" \
+           -n --dry-run --force-ssd --no-monitor --no-qos --auto --interactive --print-config "--config /x" \
+           "-t 3" "--top 3" "-s 0" "--threshold 0" "--seuil 0" "-e 2" "--min-extents 2" --health --sante \
+           --force-health --force-sante; do
+    # shellcheck disable=SC2086  # l'option et sa valeur sont séparées à dessein
+    check "option commune acceptée : $opt" cli_state /x $opt
+done
+check "-q : verbosité 0" eq "$(cli_field V "$(cli_state -q)")" 0
+check "défaut : verbosité 1" eq "$(cli_field V "$(cli_state)")" 1
+check "-v : verbosité 2" eq "$(cli_field V "$(cli_state -v)")" 2
+check "-v -v : verbosité 3 (cumulable)" eq "$(cli_field V "$(cli_state -v -v)")" 3
+check "-q et -v ensemble -> code 2" bash -c "'$ROOT/AcmeFrag.sh' -q -v >/dev/null 2>&1; [[ \$? -eq 2 ]]"
+check "--lang en : UI_LANG" eq "$(cli_state --lang en | sed 's/.* L=//')" en
+check "--format json : OUTPUT_FORMAT" eq "$(cli_field F "$(cli_state --format json)")" json
+check "--no-color : mémorisé" eq "$(cli_field NC "$(cli_state --no-color)")" true
+check "cadrage par défaut : text, langue automatique" eq "$(cli_state | sed 's/.* F=\([^ ]*\) L=\(.*\)/\1|\2/')" "text|"
+# Chaque alias français mène au même état que l'option anglaise
+# shellcheck disable=SC2086  # l'option et sa valeur sont séparées à dessein
+alias_pair() { check "alias $1 = $2" eq "$(cli_state /x $1)" "$(cli_state /x $2)"; }
+alias_pair "--seuil 5" "--threshold 5"
+alias_pair "-s 5" "--threshold 5"
+alias_pair "-t 5" "--top 5"
+alias_pair "-e 4" "--min-extents 4"
+alias_pair "-n" "--dry-run"
+alias_pair "--sante" "--health"
+alias_pair "--force-sante" "--force-health"
+check "alias --aide = --help" eq "$("$ROOT/AcmeFrag.sh" --aide)" "$("$ROOT/AcmeFrag.sh" --help)"
+check "-h = --help" eq "$("$ROOT/AcmeFrag.sh" -h)" "$("$ROOT/AcmeFrag.sh" --help)"
+check "-V = --version" eq "$("$ROOT/AcmeFrag.sh" -V)" "$("$ROOT/AcmeFrag.sh" --version)"
+check "--seuil : valeur reprise" eq "$(cli_field S "$(cli_state --seuil 7)")" 7
+check "-n : dry-run" eq "$(cli_field D "$(cli_state /x -n)")" true
+check "-n : ne pose pas de nombre de fichiers" eq "$(cli_field P "$(cli_state /x -n)")" ""
+check "--top 50 : nombre de fichiers" eq "$(cli_field P "$(cli_state /x --top 50)")" 50
+sudo_avant=$(wc -l < "$SUDO_LOG")
+for bad in "--nope" "--lang" "--lang de" "--format" "--format xml" "-t" "-t abc" "--top" "--threshold" "-e" "--min-extents x" "--config" "/a /b"; do
+    # shellcheck disable=SC2086
+    check "argument invalide '$bad' -> code 2" bash -c "'$ROOT/AcmeFrag.sh' $bad >/dev/null 2>&1 </dev/null; [[ \$? -eq 2 ]]"
+done
+check "arguments invalides : aucun appel à sudo" eq "$(wc -l < "$SUDO_LOG")" "$sudo_avant"
+nout=$("$ROOT/AcmeFrag.sh" /x -n 50 2>&1 </dev/null); nrc=$?
+check "ancien « -n 50 » (top) -> code 2" eq "$nrc" 2
+check "ancien « -n 50 » : le message renvoie vers -t" grep -q -- '-t' <<< "$nout"
+nout=$("$ROOT/AcmeFrag.sh" -n 50 /x 2>&1 </dev/null); nrc=$?
+check "« -n 50 /x » -> code 2 aussi" eq "$nrc" 2
+
+echo "codes de sortie"
+check "EXIT_DEPENDENCY = 3"           eq "$EXIT_DEPENDENCY" 3
+check "EXIT_LOCKED = 4 (inchangé)"    eq "$EXIT_LOCKED" 4
+check "EXIT_PARTIAL = 5"              eq "$EXIT_PARTIAL" 5
+check "EXIT_UNTRUSTED = 8 (inchangé)" eq "$EXIT_UNTRUSTED" 8
+check "EXIT_REFUSED = 10"             eq "$EXIT_REFUSED" 10
+check "EXIT_MONITOR_STOP = 11"        eq "$EXIT_MONITOR_STOP" 11
+check "EXIT_HEALTH_ALERT = 12"        eq "$EXIT_HEALTH_ALERT" 12
+check "EXIT_HEALTH_UNAVAILABLE = 13"  eq "$EXIT_HEALTH_UNAVAILABLE" 13
+check "aucun code de sortie en chiffres dans le code" bash -c "! grep -nE '^[^#]*\\b(exit|die) +\"?[0-9]' '$ROOT/AcmeFrag.sh' '$ROOT'/lib/*.sh"
+
+CL="$ROOT/.cli"; mkdir -p "$CL/cible" "$CL/run"
+# Lancement complet de main avec les étapes système bouchonnées ; $1 = bouchons supplémentaires
+main_rc() {
+    local stubs="$1" rc=0; shift
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e
+        load_modules() { config_set_defaults; }
+        ensure_root() { :; }; apply_qos() { :; }; run_security_checks() { return 0; }; monitor_wanted() { return 1; }
+        fs_type() { echo inconnu; }; display_free_space_status() { :; }
+        scan_filesystem() { printf '%s\n' \"\$CSV_HEADER\" > \"\$2\"; }
+        $stubs
+        export XDG_STATE_HOME='$CL/xdg' XDG_RUNTIME_DIR='$CL/run'
+        main \"\$@\"" _ "$@" >/dev/null 2>&1 || rc=$?
+    sleep 0.3
+    return "$rc"
+}
+rc_of() { local rc=0; "$@" || rc=$?; echo "$rc"; }
+HSTUB='check_directory_exists() { return 0; }; check_not_root_fs() { return 0; }'
+check "refus de sécurité -> code 10" eq "$(rc_of main_rc 'run_security_checks() { return 1; }' --auto --dry-run "$CL/cible")" 10
+# shellcheck disable=SC2016  # le bouchon est évalué dans le processus de main, pas ici
+check "outil du FS absent (dans les vérifications) -> code 3, pas 10" eq "$(rc_of main_rc 'run_security_checks() { return "$EXIT_DEPENDENCY"; }' --auto --dry-run "$CL/cible")" 3
+check "arrêt par la surveillance -> code 11" eq "$(rc_of main_rc 'process_csv_rows() { STOPPED_BY_MONITOR=true; }' --auto "$CL/cible")" 11
+check "--health : alerte -> code 12" eq "$(rc_of main_rc "$HSTUB; run_health_check() { return \"\$EXIT_HEALTH_ALERT\"; }" --health "$CL/cible")" 12
+check "--sante : alerte -> code 12" eq "$(rc_of main_rc "$HSTUB; run_health_check() { return \"\$EXIT_HEALTH_ALERT\"; }" --sante "$CL/cible")" 12
+check "--health : mesure impossible -> code 13" eq "$(rc_of main_rc "$HSTUB; run_health_check() { return \"\$EXIT_HEALTH_UNAVAILABLE\"; }" --health "$CL/cible")" 13
+check "--health : cible absente -> code 13" eq "$(rc_of main_rc 'check_directory_exists() { return 1; }' --health /nulle-part)" 13
+check "au moins un échec et un succès -> code 5" eq "$(rc_of main_rc 'process_csv_rows() { STAT_OK=2; STAT_FAILED=1; }' --auto "$CL/cible")" 5
+check "échec + « déjà optimal » -> code 5" eq "$(rc_of main_rc 'process_csv_rows() { STAT_ALREADY=1; STAT_FAILED=1; }' --auto "$CL/cible")" 5
+check "tous en échec -> code 1" eq "$(rc_of main_rc 'process_csv_rows() { STAT_FAILED=3; }' --auto "$CL/cible")" 1
+check "rien d'éligible (ignorés seulement) -> code 0" eq "$(rc_of main_rc 'process_csv_rows() { STAT_SKIPPED=3; }' --auto "$CL/cible")" 0
+check "tout réussi -> code 0" eq "$(rc_of main_rc 'process_csv_rows() { STAT_OK=3; STAT_SKIPPED=1; }' --auto "$CL/cible")" 0
+check "arrêt surveillance prioritaire sur le partiel" eq "$(rc_of main_rc 'process_csv_rows() { STAT_OK=1; STAT_FAILED=1; STOPPED_BY_MONITOR=true; }' --auto "$CL/cible")" 11
+check "session_exit_code : aucun compteur -> 0" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; STAT_OK=0 STAT_ALREADY=0 STAT_SIMULATED=0 STAT_FAILED=0; session_exit_code; [[ \$? -eq 0 ]]"
+check "session_exit_code : simulé + échec -> 5" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; STAT_OK=0 STAT_ALREADY=0 STAT_SIMULATED=2 STAT_FAILED=1; session_exit_code; [[ \$? -eq 5 ]]"
+
+echo "dépendances"
+# PATH minimal : tout /usr/bin et /usr/sbin sauf l'outil visé ; faux sudo en tête
+MB="$ROOT/.mbin"; mkdir -p "$MB"
+printf '%s\0' /usr/bin/* /usr/sbin/* | xargs -0 ln -sf -t "$MB"
+ln -sf "$ROOT/.faux-sudo/sudo" "$MB/sudo"
+run_nopath() {
+    local tool="$1" rc=0 real; shift
+    real=$(readlink "$MB/$tool"); rm -f "$MB/$tool"
+    PATH="$MB" "$@" >"$CL/dep.out" 2>&1 </dev/null || rc=$?
+    ln -s "$real" "$MB/$tool"; return "$rc"
+}
+sudo_base=$(wc -l < "$SUDO_LOG")   # le témoin ci-dessous atteint volontairement le faux sudo
+sudo_avant=$sudo_base
+PATH="$MB" "$ROOT/AcmeFrag.sh" /x --auto --dry-run >/dev/null 2>&1 </dev/null
+check "témoin : outils présents -> la relance par sudo est atteinte" eq "$(( $(wc -l < "$SUDO_LOG") - sudo_avant ))" 1
+for tool in findmnt lsblk filefrag flock timeout; do
+    sudo_avant=$(wc -l < "$SUDO_LOG")
+    check "$tool absent -> code 3" eq "$(rc_of run_nopath "$tool" "$ROOT/AcmeFrag.sh" /x --auto --dry-run)" 3
+    check "$tool absent : nommé dans le message" grep -q "$tool" "$CL/dep.out"
+    check "$tool absent : code 3 avant la relance par sudo" eq "$(wc -l < "$SUDO_LOG")" "$sudo_avant"
+done
+head -n "$sudo_base" "$SUDO_LOG" > "$CL/sudo.base"; cat "$CL/sudo.base" > "$SUDO_LOG"   # le témoin est vérifié : retiré du journal d'isolation
+check "--help n'exige aucun outil" eq "$(rc_of run_nopath findmnt "$ROOT/AcmeFrag.sh" --help)" 0
+check "--print-config n'exige aucun outil" eq "$(rc_of run_nopath findmnt "$ROOT/AcmeFrag.sh" --print-config)" 0
+for fsx in xfs:xfs_fsr ext4:e4defrag; do
+    check "${fsx#*:} absent (FS ${fsx%%:*}) -> code 3 dans les vérifications" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e
+        check_directory_exists() { return 0; }; check_filesystem_type() { return 0; }; check_not_root_fs() { return 0; }
+        check_mounted_rw() { return 0; }; check_ssd_warning() { return 0; }; check_disk_health() { return 0; }
+        fs_type() { echo ${fsx%%:*}; }; PATH=/nonexistent; (run_security_checks /x) >/dev/null 2>&1; [[ \$? -eq 3 ]]"
+done
+check "SSD refusé : le refus reste un refus (1, donc 10 pour main)" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e
+    check_directory_exists() { return 0; }; check_filesystem_type() { return 0; }; check_not_root_fs() { return 0; }
+    check_mounted_rw() { return 0; }; check_ssd_warning() { return 1; }; (run_security_checks /x) >/dev/null 2>&1; [[ \$? -eq 1 ]]"
+
+echo "aide"
+HELP=$("$ROOT/AcmeFrag.sh" --help)
+check "aide : un écran (40 lignes au plus)" test "$(wc -l <<< "$HELP")" -le 40
+check "aide : 80 colonnes au plus" test "$(wc -L <<< "$HELP")" -le 80
+check "aide : renvoie vers docs/" grep -q 'docs/' <<< "$HELP"
+for w in --threshold --top --min-extents --dry-run --health --force-health --force-ssd --no-monitor --no-qos --auto --interactive --config --print-config --quiet --verbose --no-color --lang --format --help --version; do
+    check "aide : $w" grep -q -- "$w" <<< "$HELP"
+done
+for f in docs/exit-codes.md docs/exit-codes.fr.md; do
+    check "$f existe" test -s "$SOURCE/$f"
+    for c in 0 1 2 3 4 5 8 10 11 12 13 130 143; do
+        check "$f : code $c" grep -qE "^\| *\`?$c\`? *\|" "$SOURCE/$f"
+    done
+done
 
 echo "isolation"
 check "aucun appel à sudo pendant les tests" eq "$(cat "$SUDO_LOG")" ""

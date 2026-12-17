@@ -89,10 +89,13 @@ root_may_use() {
 # Raison d'un refus de confiance, pour les messages
 readonly UNTRUSTED_WHY="n'appartient pas à un compte de confiance (root, ou l'utilisateur sudo si AcmeFrag lui appartient), est un lien symbolique ou est modifiable par un autre compte"
 
+# Code 8, posé ici car lib/common.sh (qui reprend cette valeur) n'est pas encore chargé
+readonly EXIT_UNTRUSTED=8
+
 for _f in "$ACMEFRAG_SELF" "${ACMEFRAG_HOME}/lib/common.sh"; do
     root_may_use "$_f" || {
         printf '   ❌ Refus : %s %s (voir README, « Sécurité »).\n' "$_f" "$UNTRUSTED_WHY" >&2
-        exit 8   # EXIT_UNTRUSTED (lib/common.sh, pas encore chargé)
+        exit "$EXIT_UNTRUSTED"
     }
 done
 unset _f
@@ -197,78 +200,41 @@ print_help() {
     cat <<EOF
 ACMEFRAG v${ACMEFRAG_VERSION} — Défragmenteur intelligent XFS + EXT4
 
-UTILISATION
-    acmefrag [DOSSIER] [OPTIONS]
-
-    DOSSIER                 Dossier à traiter (dans un montage XFS/EXT4).
-                            Sans argument : DEFAULT_TARGET (fichier de
-                            configuration) ; à défaut, choix interactif.
+UTILISATION   acmefrag [DOSSIER] [OPTIONS]
+  DOSSIER : dossier à traiter ; sans argument, DEFAULT_TARGET (configuration).
 
 MODES
-    --auto                  Scan + défragmentation des N premiers fichiers
-                            éligibles, sans question (défaut hors terminal : cron)
-    --interactive           Menu interactif (défaut dans un terminal)
-    --sante                 Santé du disque qui porte DOSSIER (SMART, lecture
-                            seule, sans réveiller un disque en veille) : évolution
-                            depuis la dernière mesure et alertes. Pas de défragmentation.
+  --auto           Scan + défragmentation des premiers fichiers éligibles
+                   (défaut hors terminal, ex. cron)
+  --interactive    Menu interactif (défaut dans un terminal)
+  --health         Santé du disque qui porte DOSSIER (SMART, lecture seule)
 
 OPTIONS
-    -s, --seuil N           Seuil intelligent en Mo par extent (défaut 4096,
-                            0 = tout traiter)
-    -n, --top N             Nb de fichiers éligibles traités en mode auto (défaut 10)
-    -e, --min-extents N     Nb minimum d'extents pour traiter un fichier (défaut 2)
-        --dry-run           Simule : aucune modification
-        --force-ssd         Autorise un SSD (déconseillé)
-        --force-sante       Défragmente malgré une mauvaise santé SMART (déconseillé)
-        --no-monitor        Désactive la surveillance SMART / température
-        --no-qos            Ne pas brider CPU/E-S (déconseillé pendant que le disque est occupé)
-        --config FICHIER    Lit uniquement ce fichier (remplace /etc et le fichier utilisateur)
-        --print-config      Affiche chaque réglage et son origine, puis sort
-    -h, --help, --aide      Cette aide
-    -V, --version           Version
+  -s, --threshold N     Seuil intelligent en Mo par extent (4096 ; 0 = tout)
+  -t, --top N           Fichiers éligibles traités en mode auto (10)
+  -e, --min-extents N   Extents minimum pour traiter un fichier (2)
+  -n, --dry-run         Simule : aucune modification
+      --force-ssd       Autorise un SSD (déconseillé)
+      --force-health    Défragmente malgré une mauvaise santé (déconseillé)
+      --no-monitor      Désactive la surveillance SMART / température
+      --no-qos          Ne bride pas CPU et E/S
+      --config FICHIER  Lit ce seul fichier de configuration
+      --print-config    Affiche chaque réglage et son origine
+  -q, --quiet           Sortie réduite ;  -v, --verbose : détaillée (cumulable)
+      --no-color        Sans couleur ;  --lang fr|en : langue des messages
+      --format text|json  Format de la sortie
+  -h, --help            Cette aide ;  -V, --version : version
+
+Anciens noms français acceptés : --seuil, --sante, --force-sante, --aide.
+Attention : -n signifiait --top en 4.x ; le nombre de fichiers se règle avec -t.
 
 EXEMPLES
-    acmefrag /srv/data --dry-run           # voir ce qui serait fait
-    acmefrag /srv/data --auto        # cron : TOP 10 éligible
-    acmefrag /srv/data -s 0 --auto -n 50   # 50 fichiers, sans filtre
-    acmefrag /srv/data --sante             # santé du disque (cron, orchestrateur)
+  acmefrag /srv/data --dry-run       voir ce qui serait fait
+  acmefrag /srv/data -s 0 -t 50 --auto
+  acmefrag /srv/data --health        santé du disque (cron)
 
-CONFIGURATION
-    Lignes CLE=valeur (jamais sourcées), priorité croissante : défauts
-    (config.sh), /etc/acmefrag/acmefrag.conf, fichier de l'utilisateur
-    (\${XDG_CONFIG_HOME:-~/.config}/acmefrag/acmefrag.conf ; celui de
-    SUDO_USER sous sudo), variables ACMEFRAG_<CLE>, options. Rapports et
-    journaux : REPORT_DIR (défaut : <état>/reports), où <état> est
-    \${XDG_STATE_HOME:-~/.local/state}/acmefrag (celui de SUDO_USER sous sudo),
-    ou /var/log/acmefrag pour root sans SUDO_USER (/var/lib/acmefrag si /var/log est
-    modifiable par un groupe) ; historique santé : <état>/health ;
-    verrou : \${XDG_RUNTIME_DIR:-/run/user/UID}/acmefrag.lock (/run/acmefrag.lock pour
-    root). sudo efface en général les variables d'environnement. L'ancien local.conf
-    n'est plus lu.
-
-SÉCURITÉS
-    Refus si : cible sur le FS racine (bind mount compris), FS non XFS/EXT4,
-    montage en lecture seule, SSD ou type de disque indéterminé (sauf
-    --force-ssd), autre instance en cours, disque en mauvaise santé : bilan
-    SMART autre que PASSED (ou déjà enregistré par --sante), secteurs en
-    attente, réalloués au-delà de SMART_BAD_SECTOR_THRESHOLD ou en hausse sur
-    SMART_GUARD_DAYS jours d'historique --sante (sauf --force-sante ;
-    avertissement seul en --dry-run). En root : refus du code, de la
-    configuration ou du dossier d'état et de rapports qui n'appartiennent pas à un compte
-    de confiance (root, ou l'utilisateur sudo si AcmeFrag lui appartient) ou
-    qu'un autre compte peut modifier (code 8). Fichiers modifiés depuis moins de
-    MIN_FILE_AGE_MIN minutes, liens symboliques et chemins hors de la cible
-    ignorés. Surveillance : arrêt de l'outil en cours sur seuil critique.
-    Tâche bridée par défaut : nice 19 + E/S « idle » (effectif avec BFQ).
-
-CODES DE SORTIE
-    0 OK · 1 erreur · 2 usage · 3 refus sécurité · 4 déjà en cours ·
-    5 arrêt par la surveillance · 8 installation non sûre (code, configuration
-    ou rapports modifiables par un autre compte) · 130 interruption (Ctrl+C) ·
-    143 arrêt (SIGTERM)
-    --sante : 0 pas de nouvelle dégradation · 6 alerte · 7 mesure impossible
-    (SMART indisponible, disque en veille ou non monté) · 8 installation non
-    sûre. Dernière ligne, sauf refus : « BILAN SANTÉ : … »
+Configuration, chemins (journal, rapports, verrou), règles de sécurité et
+codes de sortie : voir le README et docs/exit-codes.md.
 EOF
 }
 
@@ -278,37 +244,59 @@ EOF
 CLI_TARGET="" CLI_MODE="" CLI_SEUIL="" CLI_TOP="" CLI_MIN_EXT=""
 CLI_DRY_RUN="" CLI_FORCE_SSD="" CLI_NO_MONITOR="" CLI_NO_QOS=""
 CLI_HEALTH="" CLI_FORCE_HEALTH="" CLI_CONFIG="" CLI_PRINT_CONFIG=""
+# Options communes : lues et validées ici, leurs effets viennent avec la console
+# (VERBOSITY, CLI_NO_COLOR), les messages (UI_LANG, vide = automatique) et le bilan
+# (OUTPUT_FORMAT).
+# shellcheck disable=SC2034  # variables lues par les modules d'affichage
+VERBOSITY=1 CLI_NO_COLOR="" OUTPUT_FORMAT=text UI_LANG=""
 
 _need_uint() {  # $1 = option, $2 = valeur
     is_uint "${2:-}" || die "$EXIT_USAGE" "$1 attend un entier (reçu : '${2:-}')"
 }
 
+_need_choice() {  # $1 = option, $2 = valeur, puis les valeurs permises
+    local opt="$1" val="${2:-}" c; shift 2
+    for c in "$@"; do [[ "$val" == "$c" ]] && return 0; done
+    die "$EXIT_USAGE" "$opt attend l'une de ces valeurs : $* (reçu : '${val}')"
+}
+
 parse_args() {
+    local quiet="" verbose="" prev=""
     while (( $# > 0 )); do
         case "$1" in
             -h|--help|--aide)   print_help; exit "$EXIT_OK" ;;
             -V|--version)       echo "acmefrag ${ACMEFRAG_VERSION}"; exit "$EXIT_OK" ;;
             --auto)             CLI_MODE=auto ;;
             --interactive)      CLI_MODE=interactive ;;
-            --dry-run)          CLI_DRY_RUN=true ;;
+            -n|--dry-run)       CLI_DRY_RUN=true ;;
             --force-ssd)        CLI_FORCE_SSD=true ;;
-            --sante)            CLI_HEALTH=true ;;
-            --force-sante)      CLI_FORCE_HEALTH=true ;;
+            --health|--sante)   CLI_HEALTH=true ;;
+            --force-health|--force-sante) CLI_FORCE_HEALTH=true ;;
             --no-monitor)       CLI_NO_MONITOR=true ;;
             --no-qos)           CLI_NO_QOS=true ;;
             --config)           [[ -n "${2:-}" ]] || die "$EXIT_USAGE" "--config attend un fichier"
                                 CLI_CONFIG="$2"; shift ;;
             --print-config)     CLI_PRINT_CONFIG=true ;;
-            -s|--seuil)         _need_uint "$1" "${2:-}"; CLI_SEUIL="$2"; shift ;;
-            -n|--top)           _need_uint "$1" "${2:-}"; CLI_TOP="$2"; shift ;;
+            -q|--quiet)         quiet=true; VERBOSITY=0 ;;
+            -v|--verbose)       verbose=true; VERBOSITY=$(( VERBOSITY < 1 ? 2 : VERBOSITY + 1 )) ;;
+            --no-color)         CLI_NO_COLOR=true ;;
+            --lang)             _need_choice "$1" "${2:-}" fr en; UI_LANG="$2"; shift ;;
+            --format)           _need_choice "$1" "${2:-}" text json; OUTPUT_FORMAT="$2"; shift ;;
+            -s|--threshold|--seuil) _need_uint "$1" "${2:-}"; CLI_SEUIL="$2"; shift ;;
+            -t|--top)           _need_uint "$1" "${2:-}"; CLI_TOP="$2"; shift ;;
             -e|--min-extents)   _need_uint "$1" "${2:-}"; CLI_MIN_EXT="$2"; shift ;;
             --)                 shift; break ;;
             -*)                 die "$EXIT_USAGE" "Option inconnue : $1 (voir --help)" ;;
-            *)  [[ -z "$CLI_TARGET" ]] || die "$EXIT_USAGE" "Un seul dossier cible accepté ($CLI_TARGET, $1)"
+            *)  # -n vaut --dry-run depuis la 5.0 : l'ancien « -n 50 » (nombre de fichiers) est devenu -t
+                if [[ "$prev" == -n ]] && is_uint "$1"; then
+                    die "$EXIT_USAGE" "« -n » signifie --dry-run ; pour limiter à $1 fichiers, utilisez -t $1"
+                fi
+                [[ -z "$CLI_TARGET" ]] || die "$EXIT_USAGE" "Un seul dossier cible accepté ($CLI_TARGET, $1)"
                 CLI_TARGET="$1" ;;
         esac
-        shift
+        prev="$1"; shift
     done
+    [[ -z "$quiet" || -z "$verbose" ]] || die "$EXIT_USAGE" "-q et -v s'excluent"
     if (( $# > 0 )); then
         [[ -z "$CLI_TARGET" && $# -eq 1 ]] || die "$EXIT_USAGE" "Arguments en trop : $*"
         CLI_TARGET="$1"
@@ -343,7 +331,7 @@ resolve_mode() {
 # se relance sous nice/ionice : xfs_fsr et e4defrag héritent du bridage.
 ensure_root() {
     (( EUID == 0 )) && return 0
-    command -v sudo >/dev/null 2>&1 || die "$EXIT_ERROR" "Droits root requis (sudo introuvable)."
+    command -v sudo >/dev/null 2>&1 || die "$EXIT_DEPENDENCY" "Droits root requis (sudo introuvable)."
     exec sudo -- "$ACMEFRAG_SELF" "$@"
 }
 
@@ -402,7 +390,7 @@ on_interrupt() {
 # root y ouvrirait la cible.
 acquire_lock() {
     local lock old_umask
-    command -v flock >/dev/null 2>&1 || die "$EXIT_ERROR" "flock introuvable (paquet util-linux)."
+    command -v flock >/dev/null 2>&1 || die "$EXIT_DEPENDENCY" "flock introuvable (paquet util-linux)."
     lock=$(lock_path)
     [[ -L "$lock" || ( -e "$lock" && ! -f "$lock" ) ]] \
         && die "$EXIT_UNTRUSTED" "Verrou refusé (lien symbolique ou fichier spécial) : $lock"
@@ -535,6 +523,7 @@ main() {
        && [[ -n "$CLI_HEALTH" || "$(resolve_mode)" == auto ]]; then
         die "$EXIT_USAGE" "Aucune cible : passez un DOSSIER ou définissez DEFAULT_TARGET dans la configuration (voir --help)"
     fi
+    check_dependencies      # avant la relance par sudo : échouer ici, pas après le mot de passe
     ensure_root "${ORIGINAL_ARGS[@]}"
     apply_qos "${ORIGINAL_ARGS[@]}"
     [[ -n "$CLI_HEALTH" ]] && run_health_mode
@@ -560,7 +549,13 @@ main() {
     log "   Seuil   : $( (( INTEL_THRESHOLD_MO == 0 )) && echo 'désactivé' || echo "${INTEL_THRESHOLD_MO} Mo/extent" )"
     log "   Dry-run : $DRY_RUN · QoS : $( [[ -n "${ACMEFRAG_QOS_APPLIED:-}" ]] && echo "nice ${QOS_NICE} + ionice -c${QOS_IO_CLASS}" || echo 'désactivée' )"
 
-    run_security_checks "$target" || exit "$EXIT_REFUSED"
+    local checks_rc=0
+    run_security_checks "$target" || checks_rc=$?
+    case "$checks_rc" in
+        "$EXIT_OK")         ;;
+        "$EXIT_DEPENDENCY") exit "$EXIT_DEPENDENCY" ;;   # outil du FS absent
+        *)                  exit "$EXIT_REFUSED" ;;
+    esac
 
     if monitor_wanted "$mode"; then
         start_security_monitor "$target"
@@ -583,9 +578,16 @@ main() {
 
     if is_true "$STOPPED_BY_MONITOR"; then
         err "Exécution interrompue par la surveillance (seuil critique atteint)."
-        exit "$EXIT_ALERT"
+        exit "$EXIT_MONITOR_STOP"
     fi
-    printf '\n%s\n      ✅ Maintenance terminée. Journal : %s\n%s\n' "$RULE" "$logf" "$RULE"
+    local rc=0
+    session_exit_code || rc=$?
+    if (( rc == EXIT_OK )); then
+        printf '\n%s\n      ✅ Maintenance terminée. Journal : %s\n%s\n' "$RULE" "$logf" "$RULE"
+    else
+        printf '\n%s\n      ⚠️  Maintenance terminée avec %s échec(s). Journal : %s\n%s\n' "$RULE" "$STAT_FAILED" "$logf" "$RULE"
+    fi
+    exit "$rc"
 }
 
 # Exécution directe uniquement (le fichier reste « sourçable » pour les tests)

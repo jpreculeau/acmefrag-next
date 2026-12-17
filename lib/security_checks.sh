@@ -2,6 +2,7 @@
 ################################################################################
 # VÉRIFICATIONS DE SÉCURITÉ - AcmeFrag (XFS + EXT4 + protection SSD)
 # Chaque check renvoie 0 (OK) ou 1 (refus) et explique pourquoi.
+# run_security_checks renvoie en plus EXIT_DEPENDENCY si un outil du FS manque.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Jean-Philippe Reculeau — voir LICENSE
@@ -95,12 +96,14 @@ check_required_tools() {
 run_security_checks() {
     local target="$1"
     title "🔒 VÉRIFICATIONS DE SÉCURITÉ"
-    check_directory_exists "$target" &&
-    check_filesystem_type "$target" &&
-    check_not_root_fs "$target" &&
-    check_mounted_rw "$target" &&
-    check_ssd_warning "$target" &&
-    check_required_tools "$target" &&
+    # Refus de sécurité : retour 1 (main sort en EXIT_REFUSED) ; outil du FS absent :
+    # EXIT_DEPENDENCY (main le reprend tel quel)
+    { check_directory_exists "$target" &&
+      check_filesystem_type "$target" &&
+      check_not_root_fs "$target" &&
+      check_mounted_rw "$target" &&
+      check_ssd_warning "$target"; } || return 1
+    check_required_tools "$target" || return "$EXIT_DEPENDENCY"
     check_disk_health "$target" || return 1
     ok "TOUTES LES VÉRIFICATIONS PASSÉES"
 }

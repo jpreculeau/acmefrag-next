@@ -9,17 +9,23 @@
 ################################################################################
 
 # --- Codes de sortie ---------------------------------------------------------
+# Documentés dans docs/exit-codes.md (et .fr.md). Jamais de chiffre brut dans un
+# `exit`, un `die` : toujours une de ces constantes.
 readonly EXIT_OK=0
 readonly EXIT_ERROR=1
 readonly EXIT_USAGE=2
-readonly EXIT_REFUSED=3     # vérification de sécurité refusée
-readonly EXIT_LOCKED=4      # une autre instance tourne déjà
-readonly EXIT_ALERT=5       # arrêt demandé par le module de surveillance
-readonly EXIT_HEALTH_ALERT=6        # --sante : dégradation du disque détectée
-readonly EXIT_HEALTH_UNAVAILABLE=7  # --sante : mesure impossible (SMART absent, veille…)
-readonly EXIT_UNTRUSTED=8   # root : code, configuration ou rapports modifiables par un autre compte
-readonly EXIT_INTERRUPTED=130     # Ctrl+C (SIGINT)
-readonly EXIT_TERMINATED=143      # SIGTERM (orchestrateur, systemd, kill)
+readonly EXIT_DEPENDENCY=3          # outil obligatoire absent
+readonly EXIT_LOCKED=4              # une autre instance tourne déjà
+readonly EXIT_PARTIAL=5             # au moins un fichier en échec, au moins un traité
+# EXIT_UNTRUSTED (8) : root, code, configuration ou rapports modifiables par un autre
+# compte. Déjà posé par AcmeFrag.sh (le contrôle de confiance précède ce chargement).
+[[ -n "${EXIT_UNTRUSTED:-}" ]] || readonly EXIT_UNTRUSTED=8
+readonly EXIT_REFUSED=10            # vérification de sécurité refusée
+readonly EXIT_MONITOR_STOP=11       # arrêt demandé par le module de surveillance
+readonly EXIT_HEALTH_ALERT=12       # --health : dégradation du disque détectée
+readonly EXIT_HEALTH_UNAVAILABLE=13 # --health : mesure impossible (SMART absent, veille…)
+readonly EXIT_INTERRUPTED=130       # Ctrl+C (SIGINT)
+readonly EXIT_TERMINATED=143        # SIGTERM (orchestrateur, systemd, kill)
 
 readonly MIB=1048576
 
@@ -41,6 +47,18 @@ warn()  { printf '   %s⚠️  %s%s\n' "$C_YELLOW" "$*" "$C_RESET"; }
 err()   { printf '   %s❌ %s%s\n' "$C_RED" "$*" "$C_RESET" >&2; }
 die()   { local code="$1"; shift; err "$*"; exit "$code"; }
 title() { printf '\n%s\n---   %s\n%s\n' "$RULE" "$*" "$RULE"; }
+
+# Outils sans lesquels rien ne marche (ceux du FS, xfs_fsr ou e4defrag, se contrôlent
+# plus tard, une fois la cible connue : check_required_tools). Code 3 s'il en manque.
+REQUIRED_TOOLS=(findmnt lsblk filefrag flock timeout)
+check_dependencies() {
+    local t missing=()
+    for t in "${REQUIRED_TOOLS[@]}"; do
+        command -v "$t" >/dev/null 2>&1 || missing+=("$t")
+    done
+    (( ${#missing[@]} == 0 )) \
+        || die "$EXIT_DEPENDENCY" "Outil(s) requis absent(s) : ${missing[*]} (paquets util-linux, e2fsprogs, coreutils)."
+}
 
 # Entier positif sans zéro initial : « 08 » serait lu en octal par (( )) et échouerait
 is_uint() { [[ "${1:-}" =~ ^(0|[1-9][0-9]*)$ ]]; }

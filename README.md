@@ -25,7 +25,7 @@
 - ⏱️ **Fichiers en cours d'écriture ignorés** (modifiés depuis moins d'1 h)
 - 🐢 **Bridage automatique** : `nice 19` + E/S `idle` — la défragmentation ne passe qu'une fois le disque libre (classe `idle` effective avec l'ordonnanceur BFQ : `cat /sys/block/sdX/queue/scheduler`)
 - 🌡️ **Surveillance temps réel** : secteurs réalloués SMART, température disque et système, arrêt automatique sur seuil (y compris au milieu d'un fichier ou d'un `xfs_fsr` global)
-- 🩺 **Santé du disque** (`--sante`) : relevé SMART en lecture seule (aucun auto-test, disque en veille non réveillé), historique par numéro de série, alertes sur dégradation ; refus de défragmenter un disque qui se dégrade
+- 🩺 **Santé du disque** (`--health`) : relevé SMART en lecture seule (aucun auto-test, disque en veille non réveillé), historique par numéro de série, alertes sur dégradation ; refus de défragmenter un disque qui se dégrade
 - 📊 **Bilan** : avant/après mesuré par fichier, résumé de session, santé de l'espace libre
 - ⚙️ **Deux modes** : interactif (menu) ou automatique (cron)
 
@@ -61,6 +61,10 @@ Rien n'est écrit dans le dossier du code. Lancé par root sans `SUDO_USER` (cro
 
 Limite connue : un compte qui peut écrire dans la cible (un autre processus) peut encore remplacer un fichier par un lien symbolique dans l'instant qui sépare le dernier contrôle du lancement de `xfs_fsr` ou `e4defrag`. Ces outils ne modifient pas le contenu des fichiers qu'ils traitent.
 
+### Règles de refus et d'exclusion
+
+AcmeFrag refuse (code `10`, ou `3` si un outil du système de fichiers manque) si : la cible est sur le système de fichiers racine (bind mount compris), le système de fichiers n'est ni XFS ni EXT4, le montage est en lecture seule, le disque est un SSD ou de type indéterminé (sauf `--force-ssd`), une autre instance tourne (code `4`), ou le disque est en mauvaise santé : bilan SMART autre que PASSED (ou déjà enregistré par `--health`), secteurs en attente, réalloués au-delà de `SMART_BAD_SECTOR_THRESHOLD`, ou en hausse sur `SMART_GUARD_DAYS` jours d'historique (sauf `--force-health` ; simple avertissement en `--dry-run`). En root, il refuse aussi le code, la configuration, le dossier d'état et celui des rapports qui n'appartiennent pas à un compte de confiance ou qu'un autre compte peut modifier (code `8`). Les fichiers modifiés depuis moins de `MIN_FILE_AGE_MIN` minutes, les liens symboliques et les chemins hors de la cible sont ignorés. La surveillance arrête l'outil en cours sur seuil critique (code `11`). La tâche est bridée par défaut : `nice 19` et E/S « idle » (effectif avec BFQ).
+
 ---
 
 ## 💻 Utilisation
@@ -70,20 +74,26 @@ acmefrag --help                        # aide complète
 acmefrag /srv/data --dry-run           # voir ce qui serait fait, sans rien modifier
 acmefrag /srv/data                     # menu interactif
 acmefrag /srv/data --auto              # 10 premiers fichiers éligibles, sans question
-acmefrag /srv/data -s 0 -n 50 --auto   # filtre désactivé, 50 fichiers
+acmefrag /srv/data -s 0 -t 50 --auto   # filtre désactivé, 50 fichiers
 ```
 
 | Option | Effet |
 |---|---|
 | `--auto` / `--interactive` | Mode (défaut : interactif dans un terminal, automatique sinon) |
-| `-s, --seuil N` | Seuil intelligent en Mo/extent (défaut 4096, `0` = tout traiter) |
-| `-n, --top N` | Nombre de fichiers éligibles traités en mode auto (défaut 10) |
+| `-s, --threshold N` (`--seuil`) | Seuil intelligent en Mo/extent (défaut 4096, `0` = tout traiter) |
+| `-t, --top N` | Nombre de fichiers éligibles traités en mode auto (défaut 10) |
 | `-e, --min-extents N` | Extents minimum pour traiter un fichier (défaut 2) |
-| `--dry-run` | Simulation |
+| `-n, --dry-run` | Simulation (en 4.x, `-n` désignait `--top` : utilisez `-t`) |
 | `--force-ssd` | Autorise un SSD (déconseillé) |
-| `--sante` | Santé du disque qui porte la cible, sans défragmenter (voir ci-dessous) |
-| `--force-sante` | Défragmente malgré une mauvaise santé SMART (déconseillé) |
+| `--health` (`--sante`) | Santé du disque qui porte la cible, sans défragmenter (voir ci-dessous) |
+| `--force-health` (`--force-sante`) | Défragmente malgré une mauvaise santé SMART (déconseillé) |
 | `--no-monitor` / `--no-qos` | Désactive la surveillance / le bridage |
+| `--config FICHIER` / `--print-config` | Fichier de configuration unique / affiche chaque réglage et son origine |
+| `-q, --quiet` / `-v, --verbose` | Sortie réduite / détaillée (`-v` est cumulable) |
+| `--no-color` / `--lang fr\|en` / `--format text\|json` | Sans couleur / langue des messages / format de la sortie |
+| `-h, --help` (`--aide`) / `-V, --version` | Aide d'un écran / version |
+
+Les anciens noms français (`--seuil`, `--sante`, `--force-sante`, `--aide`) restent acceptés. Un argument inconnu, une valeur manquante ou invalide sort avec le code `2`, sans rien faire.
 
 La cible peut être le point de montage ou n'importe quel dossier à l'intérieur.
 
@@ -105,24 +115,24 @@ d. Basculer le dry-run · q. Quitter
 ⏳ [14:33:12] (  2.1G) exemple-03.bin                               : Modifié il y a 12 min (écriture en cours ?) ⏭️
 ```
 
-### Santé du disque (`--sante`)
+### Santé du disque (`--health`)
 
 ```bash
-acmefrag /srv/data --sante
+acmefrag /srv/data --health
 ```
 
 Une sonde `smartctl -n standby -i` (boîtier externe, passerelle SATA : repli automatique sur `-d sat`) puis une lecture `smartctl -n standby -H -i -A -l error` : **aucun auto-test**, et un disque en veille n'est pas réveillé (mesure reportée). Chaque mesure est ajoutée à `<état>/health/<numéro de série>.tsv` (bilan, attributs 1, 5, 9, 187, 188, 194, 196, 197, 198, 199, erreurs ATA) et comparée à la précédente, avec l'évolution « avant → après ».
 
-Alertes (code `6`) :
+Alertes (code `12`) :
 - bilan SMART différent de `PASSED` : au **changement** seulement (un FAILED déjà signalé est rappelé « connu » au journal, pour que les vraies aggravations ne soient pas noyées) ;
 - hausse des attributs 5, 196, 197, 198, 199 (CRC : câble ou boîtier) ou du nombre d'erreurs ATA ;
 - température (attribut 194, à défaut 190) strictement au-dessus de `SMART_TEMP_ALERT_C` (la surveillance pendant une défragmentation, elle, s'arrête dès `DISK_TEMP_THRESHOLD_C` atteint).
 
-Un disque sans numéro de série lisible est mesuré sans historique (pas de comparaison possible) ; un disque dont SMART ne rend ni bilan ni attribut est « mesure impossible » (code `7`).
+Un disque sans numéro de série lisible est mesuré sans historique (pas de comparaison possible) ; un disque dont SMART ne rend ni bilan ni attribut est « mesure impossible » (code `13`).
 
-La dernière ligne, `BILAN SANTÉ : …`, résume le résultat pour un orchestrateur. Aucun verrou : `--sante` peut tourner pendant une défragmentation.
+La dernière ligne, `BILAN SANTÉ : …`, résume le résultat pour un orchestrateur. Aucun verrou : `--health` peut tourner pendant une défragmentation.
 
-**Garde-fou** : avant toute défragmentation, AcmeFrag refuse (code `3`) un disque au bilan autre que PASSED — aujourd'hui **ou à une mesure `--sante` passée** (un FAILED dû à un attribut qui fluctue, comme Raw_Read_Error_Rate, peut redevenir PASSED : le disque reste suspect) —, avec des secteurs en attente (197), dont les secteurs réalloués (5) atteignent `SMART_BAD_SECTOR_THRESHOLD` (50, le seuil de la surveillance), ou ont augmenté depuis la plus ancienne mesure `--sante` des `SMART_GUARD_DAYS` derniers jours (30) : des écritures massives sur un disque mourant accélèrent sa fin. Le garde-fou lit l'historique sans l'écrire ; la fenêtre évite qu'un `--sante` quotidien, qui enregistre la hausse, ne la fasse oublier avant la défragmentation suivante. `--force-sante` passe outre ; en `--dry-run`, simple avertissement, et le contrôle est rejoué si l'on quitte le dry-run depuis le menu (touche `d`). Si SMART est illisible (smartmontools absent, boîtier externe muet), le garde-fou avertit et laisse passer.
+**Garde-fou** : avant toute défragmentation, AcmeFrag refuse (code `10`) un disque au bilan autre que PASSED — aujourd'hui **ou à une mesure `--health` passée** (un FAILED dû à un attribut qui fluctue, comme Raw_Read_Error_Rate, peut redevenir PASSED : le disque reste suspect) —, avec des secteurs en attente (197), dont les secteurs réalloués (5) atteignent `SMART_BAD_SECTOR_THRESHOLD` (50, le seuil de la surveillance), ou ont augmenté depuis la plus ancienne mesure `--health` des `SMART_GUARD_DAYS` derniers jours (30) : des écritures massives sur un disque mourant accélèrent sa fin. Le garde-fou lit l'historique sans l'écrire ; la fenêtre évite qu'un `--health` quotidien, qui enregistre la hausse, ne la fasse oublier avant la défragmentation suivante. `--force-health` passe outre ; en `--dry-run`, simple avertissement, et le contrôle est rejoué si l'on quitte le dry-run depuis le menu (touche `d`). Si SMART est illisible (smartmontools absent, boîtier externe muet), le garde-fou avertit et laisse passer.
 
 ### Automatiser avec cron
 
@@ -133,10 +143,10 @@ sudo crontab -e
 # Chaque semaine : pas de TTY -> mode automatique
 @weekly /usr/local/bin/acmefrag /srv/data --auto
 # Chaque jour à 8 h : santé du disque
-0 8 * * * /usr/local/bin/acmefrag /srv/data --sante
+0 8 * * * /usr/local/bin/acmefrag /srv/data --health
 ```
 
-Codes de sortie : `0` OK · `1` erreur · `2` usage · `3` refus de sécurité · `4` déjà en cours · `5` arrêt par la surveillance · `8` installation non sûre (voir [Sécurité](#-sécurité)) · `130` interruption (Ctrl+C) · `143` arrêt (SIGTERM). Avec `--sante` : `0` pas de nouvelle dégradation · `6` alerte · `7` mesure impossible (SMART indisponible, disque en veille ou non monté) · `8` installation non sûre.
+Codes de sortie : `0` OK · `1` erreur · `2` usage · `3` dépendance absente · `4` déjà en cours · `5` succès partiel · `8` installation non sûre (voir [Sécurité](#-sécurité)) · `10` refus de sécurité · `11` arrêt par la surveillance · `12` alerte santé (`--health`) · `13` mesure de santé impossible (SMART indisponible, disque en veille ou non monté) · `130` interruption (Ctrl+C) · `143` arrêt (SIGTERM). Tableau détaillé, causes et remèdes, et correspondance avec la 4.x : [docs/exit-codes.fr.md](docs/exit-codes.fr.md) ([English](docs/exit-codes.md)).
 
 ---
 
@@ -169,7 +179,7 @@ Une clé inconnue ou une ligne mal formée donne un avertissement avec le fichie
 | `SMART_BAD_SECTOR_THRESHOLD` / `..._DRIFT_THRESHOLD` | `50` / `5` | Secteurs réalloués (absolu / dérive) : surveillance, et refus de défragmenter au-delà du seuil absolu (`0` = critère désactivé) |
 | `DISK_TEMP_THRESHOLD_C` / `SYSTEM_TEMP_THRESHOLD_C` | `60` / `85` | Températures critiques |
 | `AUTO_STOP_ON_ALERT` | `true` | Arrêt automatique sur alerte |
-| `SMART_TEMP_ALERT_C` | `55` | `--sante` : alerte si la température du disque dépasse ce seuil (°C) |
+| `SMART_TEMP_ALERT_C` | `55` | `--health` : alerte si la température du disque dépasse ce seuil (°C) |
 | `SMART_GUARD_DAYS` | `30` | Garde-fou (1 à 3650) : période sur laquelle une hausse des secteurs réalloués bloque la défragmentation |
 | `ALLOW_SSD_DEFRAG` / `ALLOW_ROOT_FS` | `false` | Garde-fous |
 
@@ -210,6 +220,7 @@ lib/scan_functions.sh       Scan -> CSV, rotation des rapports
 lib/defrag_functions.sh     Défragmentation mesurée (xfs_fsr / e4defrag)
 lib/display_functions.sh    Classement, bilans, santé de l'espace libre
 lib/maintenance_functions.sh Menu interactif
+docs/exit-codes.md         Codes de sortie (EN) ; docs/exit-codes.fr.md (FR)
 tests/run_tests.sh          Tests unitaires (sans root ni disque ; faux smartctl, copie sans local.conf)
 tests/integration.sh        Tests réels sur images XFS/EXT4 en loop (root)
 ```
@@ -228,7 +239,7 @@ sudo make it       # tests d'intégration (images loop, aucun disque réel touch
 - **« Type de disque indéterminé »** : le noyau ne dit pas si le disque est rotatif (`lsblk -o NAME,ROTA`). `--force-ssd` si vous êtes sûr qu'il s'agit d'un disque dur.
 - **« Refus : … est modifiable par un autre compte »** : voir [Sécurité](#-sécurité) ; `stat -c '%U %G %a' <chemin>` sur le fichier et ses dossiers parents.
 - **« SMART indisponible »** : installez `smartmontools` ; certains boîtiers externes ne relaient pas SMART.
-- **« Défragmentation refusée : bilan SMART FAILED »** (ou « … enregistré le … ») : le disque annonce sa fin, même s'il affiche PASSED aujourd'hui ; sauvegardez-le plutôt que de le réorganiser. `acmefrag <cible> --sante` montre l'évolution, `--force-sante` passe outre.
+- **« Défragmentation refusée : bilan SMART FAILED »** (ou « … enregistré le … ») : le disque annonce sa fin, même s'il affiche PASSED aujourd'hui ; sauvegardez-le plutôt que de le réorganiser. `acmefrag <cible> --health` montre l'évolution, `--force-health` passe outre.
 - **Beaucoup d'« Espace libre insuffisant »** : libérez de la place ou lancez la défragmentation globale (menu 7, XFS).
 - **Rien n'est traité** : les fichiers sont peut-être déjà assez contigus (colonne `TRAITABLE`), essayez `-s 0`.
 - **Un fichier manque au classement alors qu'il est fragmenté** : il a peut-être un autre nom (lien physique) déjà mesuré — cherchez `déjà traité via` dans le journal.
