@@ -176,7 +176,8 @@ Une clé inconnue ou une ligne mal formée donne un avertissement avec le fichie
 | `INTEL_THRESHOLD_MO` | `4096` | Extent moyen au-delà duquel le fichier est ignoré |
 | `DEFAULT_TOP_LIMIT` / `DEFAULT_MIN_EXTENTS` | `10` / `2` | Mode auto |
 | `MIN_FILE_AGE_MIN` | `60` | Ignore les fichiers modifiés récemment |
-| `SCAN_EXCLUDES` | `*.tmp *.part *.parts *.crdownload` | Motifs exclus (inutile d'y exclure un dossier de liens : c'est l'inode qui fait foi, un lien devenu le seul nom restant est traité normalement) |
+| `SCAN_EXCLUDES` | `*.tmp *.part *.parts *.crdownload *~` | Motifs exclus (liste sur une ligne, sans espace dans un motif) |
+| `LINK_DIRS` | *(vide)* | Dossiers de liens, absolus ou relatifs à la cible (liste sur une ligne, sans espace dans un nom). Un fichier à plusieurs noms est mesuré une fois, sous un nom situé ailleurs dans la cible ; sous un de ces dossiers seulement s'il n'en a pas d'autre. Entrée hors de la cible : ignorée avec un avertissement. Vide : premier nom rencontré |
 | `REPORT_DIR` / `REPORT_MAX_AGE_DAYS` | `<état>/reports` / `30` | Rapports CSV (chemin absolu). `<état>` : `${XDG_STATE_HOME:-~/.local/state}/acmefrag` (celui de `SUDO_USER` sous sudo), ou `/var/log/acmefrag` (`/var/lib/acmefrag` si `/var/log` n'est pas sûr) pour root sans `SUDO_USER`. L'historique santé est dans `<état>/health/` (dérivé, non réglable) ; le verrou dans `${XDG_RUNTIME_DIR:-/run/user/UID}/acmefrag.lock` (`/run/acmefrag.lock` pour root), à défaut dans `<état>`. Dossiers créés en `0700`. L'ancien dossier `reports/` du code n'est plus utilisé (ni migré, ni supprimé : un avertissement le signale). Un ancien historique `REPORT_DIR/sante/` n'est pas repris non plus (avertissement ; le garde-fou SMART repart de zéro, déplacez les `.tsv` vers `<état>/health/` pour le garder) |
 | `QOS_ENABLE` / `QOS_NICE` / `QOS_IO_CLASS` | `true` / `19` / `3` (idle) | Bridage |
 | `MONITOR_ENABLE` / `MONITOR_INTERVAL_SEC` | `true` / `30` | Surveillance |

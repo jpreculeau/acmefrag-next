@@ -149,7 +149,7 @@ check "print_config_origin : /etc" grep -qx 'DEFAULT_MIN_EXTENTS=3  # /etc' <<< 
 check "print_config_origin : défaut" grep -qx 'MIN_FILE_AGE_MIN=60  # default' <<< "$pc"
 check "print_config_origin : env" grep -qx 'QOS_IO_CLASS=2  # env' <<< "$pc"
 check "print_config_origin : cli" grep -qx 'INTEL_THRESHOLD_MO=7  # cli' <<< "$pc"
-check "print_config_origin : liste sur une ligne" grep -qx 'SCAN_EXCLUDES=\*.tmp \*.part \*.parts \*.crdownload  # default' <<< "$pc"
+check "print_config_origin : liste sur une ligne" grep -qx 'SCAN_EXCLUDES=\*.tmp \*.part \*.parts \*.crdownload \*~  # default' <<< "$pc"
 check "print_config_origin : --config" bash -c "'$ROOT/AcmeFrag.sh' --print-config --config '$CF/dup.conf' 2>&1 | grep -qx 'QOS_NICE=9  # --config'"
 check "--print-config : --config absent -> code 2" bash -c "'$ROOT/AcmeFrag.sh' --print-config --config '$CF/absent.conf' >/dev/null 2>&1; [[ \$? -eq 2 ]]"
 check "--config sans argument -> code 2" bash -c "'$ROOT/AcmeFrag.sh' --config >/dev/null 2>&1; [[ \$? -eq 2 ]]"
@@ -617,6 +617,53 @@ printf '1:5 2 10 /t/x\0001:5 2 10 /t/y\0001:5 3 10 /t/z\000' \
     | _dedupe_inodes "$DF/race.links" "$DF/race.stats" | tr '\0' '\n' > "$DF/race.out"
 check "liens : lien ajouté après tous les noms connus -> pas de re-mesure" eq "$(cat "$DF/race.out")" "/t/x"
 check "liens : lien ajouté après -> espace partagé compté une fois" eq "$(scan_stat shared "$DF/race.stats")" 10
+# Link directories (LINK_DIRS): an inode is measured under a name OUTSIDE them
+echo "link directories"
+check "default_excludes : liste par défaut exacte" eq "$( ( config_set_defaults; echo "${SCAN_EXCLUDES[*]}" ) )" '*.tmp *.part *.parts *.crdownload *~'
+check "link_dirs : vide par défaut" eq "$( ( config_set_defaults; echo "${#LINK_DIRS[@]}" ) )" 0
+: > "$DF/o.links"; : > "$DF/o.stats"
+printf '1:5 2 10 /t/links/x/f\0001:5 2 10 /t/data/f\0001:6 2 10 /t/links/a\0001:6 2 10 /t/links/b\0001:7 1 3 /t/links/single\000' \
+    | SCAN_LINK_DIRS=$'/t/links/\n' _dedupe_inodes "$DF/o.links" "$DF/o.stats" | tr '\0' '\n' > "$DF/o.out"
+check "link_dirs_name_order : le nom de donnée est mesuré même rencontré après le lien" \
+    eq "$(head -1 "$DF/o.out")" "/t/data/f"
+check "only_link_name_left : seul nom restant -> mesuré (le premier), nom unique aussi" \
+    eq "$(tr '\n' , < "$DF/o.out")" "/t/data/f,/t/links/single,/t/links/a,"
+check "link_dirs : noms de liens ignorés journalisés avec le nom mesuré" \
+    eq "$(sort "$DF/o.links" | tr '\n\t' ',>')" "/t/links/b>/t/links/a,/t/links/x/f>/t/data/f,"
+check "link_dirs : statistiques (2 inodes multi-noms, 20 octets, 2 noms ignorés)" \
+    eq "$(scan_stat multi "$DF/o.stats")/$(scan_stat shared "$DF/o.stats")/$(scan_stat links "$DF/o.stats")" "2/20/2"
+: > "$DF/o.links"; : > "$DF/o.stats"
+printf '1:5 2 10 /t/links/x/f\0001:5 2 10 /t/data/f\000' | SCAN_LINK_DIRS="" _dedupe_inodes "$DF/o.links" "$DF/o.stats" | tr '\0' '\n' > "$DF/o.out"
+check "empty_link_dirs_keeps_4_1_2_behaviour : premier nom rencontré" eq "$(tr '\n' , < "$DF/o.out")" "/t/links/x/f,"
+# Préparation : entrées absolues ou relatives à la cible, normalisées
+mkdir -p "$DF/lk/data" "$DF/lk/l1/sub" "$DF/lk/l2" "$DF/lk/dehors" "$DF/lk/inside/deep"
+LINK_DIRS=(l1 "$DF/lk/l2/" ./l1/sub/../sub "$DF/lk/absent" "../dehors" "$DF/lk/data/../../x" /etc)
+_scan_link_dirs_prepare "$DF/lk" > "$DF/prep.out" 2>&1
+check "link_dirs : entrées relatives et absolues normalisées, dédoublonnées de fait" \
+    eq "$(tr '\n' , <<< "${SCAN_LINK_DIRS%$'\n'}")" "$DF/lk/l1/,$DF/lk/l2/,$DF/lk/l1/sub/,"
+check "link_dirs : entrée hors de la cible (« .. », absolue) ignorée avec un avertissement chacune" \
+    eq "$(grep -c 'hors de la cible' "$DF/prep.out")" 3
+check "link_dirs : entrée inexistante ignorée sans avertissement" not grep -q 'absent' "$DF/prep.out"
+LINK_DIRS=("$DF"); _scan_link_dirs_prepare "$DF/lk" > "$DF/prep.out" 2>&1
+check "target_inside_link_dir : dossier de liens contenant la cible -> ignoré avec avertissement" \
+    eq "${SCAN_LINK_DIRS:-vide}/$(grep -c 'hors de la cible' "$DF/prep.out")" "vide/1"
+LINK_DIRS=("$DF/lk"); _scan_link_dirs_prepare "$DF/lk" > "$DF/prep.out" 2>&1
+check "target_inside_link_dir : dossier de liens égal à la cible -> ignoré" eq "${SCAN_LINK_DIRS:-vide}" vide
+LINK_DIRS=(); _scan_link_dirs_prepare "$DF/lk" > "$DF/prep.out" 2>&1
+check "link_dirs vide : rien à préparer, aucun message" eq "${SCAN_LINK_DIRS:-vide}/$(wc -c < "$DF/prep.out")" "vide/0"
+# Scan complet
+for i in 1 2 3; do printf 'x%s' "$i" > "$DF/lk/data/f$i"; ln "$DF/lk/data/f$i" "$DF/lk/l1/sub/f$i"; done
+printf 'y' > "$DF/lk/l2/single"
+LINK_DIRS=(l1 l2); PATH="$DF/bin:$PATH" scan_filesystem "$DF/lk" "$DF/lk.csv" > "$DF/scan.out" 2>&1
+check "link_dirs : scan complet, seuls les noms de donnée (+ le lien seul restant) au CSV" \
+    eq "$(cut -f4 "$DF/lk.csv" | tail -n +2 | sed "s|$DF/lk/||" | sort | tr '\n' ,)" "data/f1,data/f2,data/f3,l2/single,"
+LINK_DIRS=(); PATH="$DF/bin:$PATH" scan_filesystem "$DF/lk" "$DF/lk.csv" > "$DF/scan.out" 2>&1
+check "link_dirs vide : scan complet, le CSV compte le même nombre d'inodes" eq "$(csv_count "$DF/lk.csv")" 4
+check "link_dirs : ACMEFRAG_LINK_DIRS lu et montré par --print-config" \
+    grep -qx 'LINK_DIRS=a b  # env' <<< "$(ACMEFRAG_LINK_DIRS='a b' "$ROOT/AcmeFrag.sh" --print-config 2>&1)"
+check "link_dirs : vide par défaut dans --print-config" \
+    grep -qx 'LINK_DIRS=  # default' <<< "$("$ROOT/AcmeFrag.sh" --print-config 2>&1)"
+LINK_DIRS=(); SCAN_LINK_DIRS=""
 INTEL_THRESHOLD_MO=4096
 rm -rf "$DF"; MIN_FILE_AGE_MIN=60 DRY_RUN=false
 

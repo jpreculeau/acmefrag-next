@@ -209,7 +209,8 @@ config_print() {
     local key val ref
     for key in "${CONFIG_KEYS[@]}"; do
         if _config_in_list "$key" "${CONFIG_LIST_KEYS[@]}"; then
-            ref="${key}[*]"; val="${!ref}"
+            local -n _arr="$key"       # nameref: an empty list is fine under set -u
+            val="${_arr[*]-}"; unset -n _arr
         else
             val="${!key}"
         fi

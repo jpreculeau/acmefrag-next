@@ -21,7 +21,7 @@
 CONFIG_KEYS=(
     DEFAULT_TARGET ALLOW_ROOT_FS
     INTEL_THRESHOLD_MO DEFAULT_MIN_EXTENTS DEFAULT_TOP_LIMIT MIN_FILE_AGE_MIN
-    GLOBAL_FSR_TIMEOUT_SEC SCAN_EXCLUDES
+    GLOBAL_FSR_TIMEOUT_SEC SCAN_EXCLUDES LINK_DIRS
     REPORT_DIR REPORT_MAX_AGE_DAYS ALLOW_SSD_DEFRAG
     QOS_ENABLE QOS_NICE QOS_IO_CLASS
     MONITOR_ENABLE MONITOR_INTERVAL_SEC SMART_BAD_SECTOR_THRESHOLD
@@ -30,7 +30,7 @@ CONFIG_KEYS=(
     TIMEOUT_SMART TIMEOUT_XFS_DB TIMEOUT_E2FREEFRAG TIMEOUT_FINDMNT
 )
 CONFIG_BOOL_KEYS=(ALLOW_ROOT_FS ALLOW_SSD_DEFRAG QOS_ENABLE MONITOR_ENABLE AUTO_STOP_ON_ALERT)
-CONFIG_LIST_KEYS=(SCAN_EXCLUDES)   # une ligne, éléments séparés par des espaces
+CONFIG_LIST_KEYS=(SCAN_EXCLUDES LINK_DIRS)   # une ligne, éléments séparés par des espaces
 
 # Pose les défauts (appelée par load_modules, puis au début de config_load).
 # shellcheck disable=SC2034  # variables lues par les autres modules
@@ -52,7 +52,21 @@ config_set_defaults() {
     GLOBAL_FSR_TIMEOUT_SEC=10800
 
     # Motifs exclus du scan (fichiers temporaires ou partiels)
-    SCAN_EXCLUDES=('*.tmp' '*.part' '*.parts' '*.crdownload')
+    # Une liste s'écrit sur une ligne, séparée par des espaces : un motif ne peut donc pas
+    # contenir d'espace, et aucun glob n'est développé.
+    SCAN_EXCLUDES=('*.tmp' '*.part' '*.parts' '*.crdownload' '*~')
+
+    # Dossiers de liens : un fichier à plusieurs noms (liens physiques) n'est mesuré
+    # qu'une fois. Par défaut c'est sous le premier nom rencontré par le parcours.
+    # Les noms situés sous les dossiers listés ici sont traités en dernier : le fichier
+    # est alors mesuré sous un nom situé AILLEURS dans la cible (le nom de la donnée), et
+    # seulement si le fichier n'a aucun autre nom, sous le nom du dossier de liens.
+    # Entrées : absolues ou relatives à la cible, normalisées ( .. résolus) ; une entrée
+    # hors de la cible est ignorée avec un avertissement, une entrée inexistante est
+    # ignorée (journal DEBUG). Sans espace dans les noms (comme SCAN_EXCLUDES). Ne change
+    # jamais ce qui est traité (les chemins hors de la cible restent ignorés), seulement
+    # le nom retenu pour un inode à plusieurs noms. Vide = un seul nom, le premier rencontré.
+    LINK_DIRS=()
 
     # --- Rapports ------------------------------------------------------------------
     # CSV + journaux. Vide = <état>/reports, résolu après la lecture des fichiers

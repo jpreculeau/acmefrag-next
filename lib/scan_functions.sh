@@ -35,27 +35,99 @@ _find_exclude_args() {
 # un nom ajouté ensuite (lien créé pendant le parcours) ne le fait pas re-mesurer.
 # Limite connue, comme en 4.1.0 : un fichier vu sous son seul nom puis lié pendant le
 # parcours est mesuré deux fois (l'éviter imposerait de retenir tous les inodes).
+# Dossiers de liens (LINK_DIRS, voir _scan_link_dirs_prepare) : un inode à plusieurs noms
+# est de préférence mesuré sous un nom HORS de ces dossiers (le nom de la donnée). Les noms
+# rencontrés dans un dossier de liens sont mis de côté et traités à la fin : ignorés si
+# l'inode a un autre nom dans la cible, sinon le premier d'entre eux est mesuré comme un
+# fichier ordinaire. SCAN_LINK_DIRS : préfixes (avec « / » final) de ces dossiers, un par
+# ligne ; vide : comportement d'avant (premier nom rencontré). Sans cela, le nom mesuré
+# dépend de l'ordre du parcours de find.
 # Locale C : octets tels quels, pas d'avertissement gawk sur un nom non UTF-8 ; d'où
 # le retrait explicite des contrôles C1 codés en UTF-8 (\302\200-\302\237), que
 # [[:cntrl:]] ne voit pas en C (printable() les retire en C.UTF-8).
+SCAN_LINK_DIRS=""
 _dedupe_inodes() {
-    LINKS="$1" STATS="$2" LC_ALL=C awk -v RS='\0' -v ORS='\0' '
+    LINKS="$1" STATS="$2" DIRS="$SCAN_LINK_DIRS" LC_ALL=C awk -v RS='\0' -v ORS='\0' '
         function clean(s) { gsub(/[[:cntrl:]]/, "?", s); gsub(/\302[\200-\237]/, "?", s); return s }
+        function in_link_dir(p,   i) {
+            for (i = 1; i <= n; i++) if (index(p, L[i]) == 1) return 1
+            return 0
+        }
+        function lien(nom, via) {
+            printf "%s\t%s\n", clean(nom), clean(via) >> ENVIRON["LINKS"]; links++
+        }
+        BEGIN { n = split(ENVIRON["DIRS"], L, "\n"); if (n > 0 && L[n] == "") n-- }
         {
             path = substr($0, length($1) + length($2) + length($3) + 4)
             if (path ~ /[\t\n]/) next
             if ($2 > 1) {                                  # nlink > 1 seulement
-                if ($1 in first) {
-                    printf "%s\t%s\n", clean(path), clean(first[$1]) >> ENVIRON["LINKS"]
-                    links++; next
+                if ($1 in first) { lien(path, first[$1]); next }
+                if (n > 0 && in_link_dir(path)) {          # nom sous un dossier de liens : en dernier
+                    d++; dpath[d] = path; dino[d] = $1; dsize[d] = $3; next
                 }
                 first[$1] = path; multi++; shared += $3
             }
             print path
         }
         END {
+            for (k = 1; k <= d; k++) {
+                i = dino[k]
+                if (i in first) { lien(dpath[k], first[i]); continue }
+                first[i] = dpath[k]; multi++; shared += dsize[k]
+                printf "%s%s", dpath[k], ORS
+            }
             printf "multi\t%d\nshared\t%.0f\nlinks\t%d\n", multi, shared, links >> ENVIRON["STATS"]
         }'
+}
+
+# Collapse « . » et « .. » d'un chemin ($2) sans accès au système de fichiers (ni lien ni fork) ;
+# résultat dans la variable $1. Un « .. » en tête d'un chemin relatif est conservé.
+_scan_collapse_path() {
+    local -n _out="$1"
+    local path="$2" lead="" seg
+    local -a parts=() stack=()
+    [[ "$path" == /* ]] && lead=/
+    IFS=/ read -ra parts <<< "$path"
+    for seg in "${parts[@]}"; do
+        case "$seg" in
+            ''|.) ;;
+            ..) if (( ${#stack[@]} > 0 )) && [[ "${stack[-1]}" != .. ]]; then unset 'stack[-1]'
+                elif [[ -z "$lead" ]]; then stack+=(..); fi ;;
+            *) stack+=("$seg") ;;
+        esac
+    done
+    local IFS=/
+    _out="$lead${stack[*]}"
+}
+
+# Prépare _dedupe_inodes pour la cible $1 (dans le shell courant, pas dans un pipeline) :
+# SCAN_LINK_DIRS reçoit les entrées de LINK_DIRS situées strictement dans la cible, sous la
+# forme où find écrira leurs chemins. Une entrée hors de la cible (« .. », dossier parent,
+# la cible elle-même) est ignorée avec un avertissement ; une entrée inexistante l'est
+# sans bruit (journal DEBUG). Aucune commande externe : tout se fait en bash.
+_scan_link_dirs_prepare() {
+    local raw="${1%/}" entry full rel shown base tnorm n=0
+    SCAN_LINK_DIRS=""
+    (( ${#LINK_DIRS[@]} > 0 )) || return 0
+    [[ -n "$raw" ]] || raw=/
+    base="$raw"; [[ "$base" == /* ]] || base="$PWD/$base"
+    _scan_collapse_path tnorm "$base"
+    for entry in "${LINK_DIRS[@]}"; do
+        [[ -n "$entry" ]] || continue
+        if [[ "$entry" == /* ]]; then full="$entry"; else full="$base/$entry"; fi
+        _scan_collapse_path full "$full"
+        printable_to shown "$entry"
+        if [[ "$full" != "$tnorm"/* ]]; then
+            out_warn "$(t warn_link_dir_outside "$shown")"; continue
+        fi
+        if [[ ! -d "$full" ]]; then
+            log_write DEBUG "$(t debug_link_dir_missing "$shown")"; continue
+        fi
+        rel="${full#"$tnorm"/}"
+        [[ "$rel" == *[$'\t\n']* ]] && continue    # un nom à tabulation casserait la liste
+        SCAN_LINK_DIRS+="$raw/$rel/"$'\n'; n=$((n + 1))
+    done
+    (( n == 0 )) || out_detail "$(t detail_link_dirs "$n")"
 }
 
 # Écrit sur stdout "extents<TAB>chemin" pour chaque fichier à >= 2 extents.
@@ -120,6 +192,7 @@ scan_filesystem() {
     printable_to shown "$target"
     out_title "$(t title_scan "$(fs_type "$target")" "$shown")"
     out_detail "$(t detail_scan_slow)"
+    _scan_link_dirs_prepare "$target"
 
     tmp=$(mktemp "${csv}.XXXXXX")
     stats=$(mktemp "${csv}.stats.XXXXXX")

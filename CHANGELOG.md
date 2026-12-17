@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `*~` is excluded by default; `SCAN_EXCLUDES` is `*.tmp *.part *.parts *.crdownload *~`. Further patterns belong in your own configuration file.
+- New list key `LINK_DIRS` (also `ACMEFRAG_LINK_DIRS`, shown by `--print-config`; empty by default; one line, space-separated, no glob expansion, so no spaces in names). A file with several names (hard links) is still measured once. Names found under a link directory are set aside and handled last: the file is measured under a name located elsewhere in the target, and only if it has none, under the first of its link-directory names. Entries are absolute or relative to the target and are normalised; an entry resolving outside the target is ignored with a warning, a missing one is ignored (DEBUG in the log). `LINK_DIRS` only changes which name of a multi-name file is measured: it never widens what is processed. Empty, the behaviour is unchanged (first name met by the walk).
 - First release of this repository; see README.
 - Configuration files are never sourced: they hold plain `KEY=value` lines. An unknown key or a malformed line gives a warning with `file:line`; the last duplicate wins.
 - The system file moves from `/etc/acmefrag.conf` to `/etc/acmefrag/acmefrag.conf`. The `local.conf` next to the script is no longer read (a warning names the new path). New user file: `${XDG_CONFIG_HOME:-~/.config}/acmefrag/acmefrag.conf` (the `SUDO_USER` one under sudo).
