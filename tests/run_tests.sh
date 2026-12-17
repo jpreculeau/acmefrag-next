@@ -123,6 +123,11 @@ mkdir -p "$CF/sudo"; printf '#!/usr/bin/env bash\nexit 0\n' > "$CF/sudo/sudo"; c
 printf 'INCONNUE=1\n' > "$CF/warn.conf"
 w=$(PATH="$CF/sudo:$PATH" ACMEFRAG_USER_CONF="$CF/warn.conf" "$ROOT/AcmeFrag.sh" /x --auto --dry-run </dev/null 2>&1)
 check "avertissement absent avant la relance par sudo (affiché une fois, par le processus root)" eq "$(grep -c 'clé inconnue' <<< "$w")" 0
+check "CONFIG_QUIET hérité de l'environnement : n'étouffe pas les avertissements" eq "$(CONFIG_QUIET=1 ACMEFRAG_USER_CONF="$CF/warn.conf" "$ROOT/AcmeFrag.sh" --print-config 2>&1 >/dev/null | grep -c 'clé inconnue')" 1
+printf 'DEFAULT_TARGE=/srv/data\n' > "$CF/typo.conf"
+typo=$(PATH="$CF/sudo:$PATH" ACMEFRAG_USER_CONF="$CF/typo.conf" "$ROOT/AcmeFrag.sh" --auto --dry-run </dev/null 2>&1); typo_rc=$?
+check "sortie avant la relance : l'avertissement qui l'explique est affiché" eq "$(grep -c 'clé inconnue ignorée : DEFAULT_TARGE' <<< "$typo")" 1
+check "sortie avant la relance : code 2 conservé" eq "$typo_rc" 2
 check "CONFIG_QUIET : muet" eq "$(CONFIG_QUIET=1 config_load "$CF/warn.conf" 2>&1 >/dev/null)" ""
 check "hors relance : avertissement affiché une fois" eq "$(config_load "$CF/warn.conf" 2>&1 >/dev/null | grep -c 'clé inconnue')" 1
 pcv=$(ACMEFRAG_DEFAULT_TARGET=$'a\e[2Jb' "$ROOT/AcmeFrag.sh" --print-config 2>&1)

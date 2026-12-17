@@ -55,11 +55,23 @@ kv_parse_line() {
 
 # Warning on stderr (stdout stays clean for --print-config)
 # Avertissement sur stderr (stdout reste propre pour --print-config)
-# Silent while CONFIG_QUIET is set: main sets it in the process that is about
-# to relaunch itself under sudo, so each warning appears once, in the process
-# that does the work. / Muet si CONFIG_QUIET : chaque avertissement n'apparaît
-# qu'une fois, dans le processus qui travaille.
-_config_warn() { [[ -n "${CONFIG_QUIET:-}" ]] || printf '   ⚠️  %s\n' "$*" >&2; }
+# EN: While CONFIG_QUIET is set (by main only: the process about to relaunch
+#     itself under sudo), warnings are buffered, not printed: they are shown
+#     once, by the process that does the work. If the process exits before the
+#     relaunch (exec skips the EXIT trap), config_flush_warnings prints them.
+# FR: Si CONFIG_QUIET (posé par main seulement : processus sur le point de se
+#     relancer sous sudo), les avertissements sont mis en tampon : affichés une
+#     fois par le processus qui travaille, ou par config_flush_warnings si le
+#     processus sort avant la relance (exec n'exécute pas le trap EXIT).
+CONFIG_WARN_BUF=()
+_config_warn() {
+    local msg; printf -v msg '   ⚠️  %s' "$*"
+    if [[ -n "${CONFIG_QUIET:-}" ]]; then CONFIG_WARN_BUF+=("$msg"); else printf '%s\n' "$msg" >&2; fi
+}
+config_flush_warnings() {
+    (( ${#CONFIG_WARN_BUF[@]} == 0 )) || printf '%s\n' "${CONFIG_WARN_BUF[@]}" >&2
+    CONFIG_WARN_BUF=()
+}
 
 # Running as root? Isolated so tests can stub it. / Isolé pour les tests.
 is_root() { (( EUID == 0 )); }

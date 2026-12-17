@@ -394,7 +394,12 @@ main() {
     parse_args "$@"
     load_modules
     # Avertissements une seule fois : pas avant la relance par sudo
-    if [[ -z "$CLI_PRINT_CONFIG" ]] && ! is_root; then CONFIG_QUIET=1; fi
+    # (jamais héritée de l'environnement : remise à zéro puis décision)
+    CONFIG_QUIET=""; export -n CONFIG_QUIET
+    if [[ -z "$CLI_PRINT_CONFIG" ]] && ! is_root; then
+        CONFIG_QUIET=1
+        trap config_flush_warnings EXIT   # sortie avant la relance : tampon affiché
+    fi
     config_load "$CLI_CONFIG"
     apply_cli_overrides
     validate_config || die "$EXIT_USAGE" "Configuration invalide"
