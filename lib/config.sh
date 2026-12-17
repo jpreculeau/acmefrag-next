@@ -107,7 +107,8 @@ config_replay_log() {
 is_root() { (( EUID == 0 )); }
 
 _config_is_key() { local k; for k in "${CONFIG_KEYS[@]}"; do [[ "$k" == "$1" ]] && return 0; done; return 1; }
-_config_in_list() {  # $1 = key, rest = list
+# EN: $1 = key, the rest = the list to search. / FR: $1 = clé, le reste = la liste où chercher.
+_config_in_list() {
     local k="$1" x; shift
     for x in "$@"; do [[ "$x" == "$k" ]] && return 0; done; return 1
 }

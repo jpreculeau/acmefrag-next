@@ -204,8 +204,7 @@ _defrag_step() {
         t_to msg step_defrag_none
     else
         t_to msg defrag_head
-        # EN: the parts are joined by ", " (punctuation, the same in both languages).
-        # FR: les parties sont jointes par « , » (ponctuation, la même dans les deux langues).
+        # les parties sont jointes par « , » (ponctuation, la même dans les deux langues)
         local sep=" "
         if (( sim > 0 ));     then t_to part defrag_part_simulated "$sim";     msg+="${sep}${part}"; sep=", "; fi
         if (( ok > 0 ));      then t_to part defrag_part_ok "$ok";             msg+="${sep}${part}"; sep=", "; fi

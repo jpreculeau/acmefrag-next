@@ -8,15 +8,7 @@
 # Copyright (C) 2026 Jean-Philippe Reculeau — voir LICENSE
 ################################################################################
 
-# EN: bash >= 4.4 is required. This check is the first command of the file, before
-#     anything is sourced, and uses only syntax bash 3.2 can parse: an old bash gets
-#     one clear line (French and English, the catalogue is not loaded yet) and exit
-#     code 3 (missing dependency; the EXIT_* constants are not defined yet).
-#     ACMEFRAG_TEST_BASH_VERSION="MAJOR MINOR" is TEST-ONLY (like ACMEFRAG_STATE_DIR): the
-#     real BASH_VERSINFO is ALWAYS checked first; the test value can only add a refusal
-#     (a simulated old version), never rescue an old bash; a value that is not two
-#     numbers is ignored.
-# FR: bash >= 4.4 requis. Ce contrôle est la première commande du fichier, avant tout
+# bash >= 4.4 requis. Ce contrôle est la première commande du fichier, avant tout
 #     chargement, en syntaxe lisible par bash 3.2 : un vieux bash reçoit une ligne claire
 #     (français et anglais, le catalogue n'est pas encore chargé) et le code 3 (dépendance
 #     absente ; les constantes EXIT_* n'existent pas encore). ACMEFRAG_TEST_BASH_VERSION=
