@@ -72,11 +72,12 @@ warn_cfg_bad_line=%s:%s : ligne ignorée (attendu CLE=valeur)
 warn_cfg_unknown_key=%s:%s : clé inconnue ignorée : %s
 err_cfg_missing=Fichier de configuration introuvable ou illisible : %s
 warn_cfg_user_untrusted=%s ignoré : il n'est pas de confiance (propriétaire autre que root, ou que l'utilisateur sudo propriétaire d'AcmeFrag ; ou lien ; ou modifiable par un autre compte)
-err_legacy_dry_run=DRY_RUN n'est plus lu dans l'environnement : utilisez -n ou --dry-run (refus, pour qu'une simulation demandée ne devienne pas une vraie passe)
+err_legacy_dry_run=%s n'est pas lu dans l'environnement : utilisez -n ou --dry-run (refus, pour qu'une simulation demandée ne devienne pas une vraie passe)
 err_legacy_dry_run_file=%s pose DRY_RUN, qui n'est plus lu : utilisez -n ou --dry-run, et déplacez les autres réglages (lignes CLE=valeur) dans %s (refus, pour qu'une simulation demandée ne devienne pas une vraie passe)
 err_cfg_dry_run_key=%s : DRY_RUN n'est plus un réglage : utilisez -n ou --dry-run (refus, pour qu'une simulation demandée ne devienne pas une vraie passe)
 err_cfg_list_format=%s : %s est une liste d'éléments séparés par des espaces, pas un tableau bash (exemple : SCAN_EXCLUDES=*.tmp *.part) : retirez les parenthèses et les guillemets
 warn_cfg_legacy_env=Variables d'environnement sans préfixe : elles ne sont plus lues (ancien nom -> remplaçant) : %s
+warn_cfg_env_unread=Ces variables d'environnement ne sont pas lues, ce ne sont pas des réglages (nom -> remplaçant) : %s
 warn_cfg_legacy_etc=%s n'est plus lu : déplacez ses réglages (lignes CLE=valeur) dans %s
 warn_cfg_localconf=%s n'est plus lu : déplacez ses réglages (lignes CLE=valeur) dans %s
 err_cfg_uint=%s doit être un entier positif (valeur : '%s')

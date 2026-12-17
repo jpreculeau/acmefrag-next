@@ -378,9 +378,10 @@ QOS_ENABLE=no
 Les fichiers ne sont **jamais sourcés** : pas de `$(…)`, pas de variables, pas
 d'autre règle de guillemets qu'une paire de guillemets identiques autour d'une
 valeur. Une liste s'écrit sur une ligne, séparée par des espaces (pas d'espace dans
-un élément, ni parenthèses ni guillemets : un tableau bash de 4.x comme
-`SCAN_EXCLUDES=('*.tmp' '*.part')` est refusé avec le code 2, écrivez
-`SCAN_EXCLUDES=*.tmp *.part`). Une clé inconnue ou une ligne mal formée donne un avertissement avec le
+un élément ; une valeur qui commence par `(` ou finit par `)`, ou un élément qui commence ou
+finit par un guillemet, est un tableau bash de 4.x et est refusé avec le code 2 : écrivez
+`SCAN_EXCLUDES=*.tmp *.part` au lieu de `SCAN_EXCLUDES=('*.tmp' '*.part')` ; une apostrophe au
+milieu d'un élément, comme dans `/srv/data/l'atelier`, est un caractère ordinaire). Une clé inconnue ou une ligne mal formée donne un avertissement avec le
 fichier et le numéro de ligne ; en cas de doublon, la dernière occurrence l'emporte.
 `#` n'introduit un commentaire qu'en début de ligne : après une valeur, il en fait
 partie. Booléens : `true|false|yes|no|1|0`. En root (sous `sudo`), le fichier
@@ -409,9 +410,16 @@ est présente dans l'environnement, un avertissement la nomme avec son remplaça
 (`ACMEFRAG_<CLE>`, une clé du fichier de configuration, ou l'option) et reste visible avec
 `-q`. `DRY_RUN` à une valeur autre que `false` (`false`, `no` et `0`, casse ignorée,
 valent `false`) est refusé avec le code 2 : utilisez `-n` ou `--dry-run`, pour qu'une
-simulation demandée ne devienne jamais une vraie passe. Le même refus s'applique quand
-l'ancien `local.conf` ou `/etc/acmefrag.conf` contient une ligne `DRY_RUN=` (lue comme du
-texte, jamais sourcée) et quand un fichier de configuration a une clé `DRY_RUN`.
+simulation demandée ne devienne jamais une vraie passe. `ACMEFRAG_DRY_RUN` est traité de la
+même façon (ce n'est pas un réglage non plus), et `ACMEFRAG_FORCE_SSD` ou
+`ACMEFRAG_FORCE_HEALTH` dans l'environnement donnent un avertissement qui cite les options
+`--force-ssd` et `--force-health`. Le même refus s'applique quand l'ancien `local.conf` ou
+`/etc/acmefrag.conf` (lus comme du texte, jamais sourcés) ou un fichier de configuration a une
+ligne qui mentionne le mot `DRY_RUN` sous une autre forme qu'une seule affectation simple
+`DRY_RUN=false` (`: "${DRY_RUN:=true}"`, `export FOO=1 DRY_RUN=true`, `declare -x`, `readonly`,
+deux affectations sur une ligne, `export DRY_RUN=true`...) ; le message donne le fichier et le
+numéro de ligne. Quand `sudo` est nécessaire, les noms trouvés suivent dans le processus
+relancé : l'avertissement s'affiche une fois, là, bien que `sudo` efface l'environnement.
 Pour les tests uniquement :
 `ACMEFRAG_SYSTEM_CONF` et `ACMEFRAG_USER_CONF` remplacent les deux chemins, `ACMEFRAG_LEGACY_SYSTEM_CONF` l'ancien
 `/etc/acmefrag.conf` contrôlé pour l'avertissement,
@@ -572,13 +580,13 @@ sudo make it       # tests d'intégration (images loop, aucun disque réel touch
   cron de 4.x comme `SMART_BAD_SECTOR_THRESHOLD=20` ou `FORCE_SSD=true` n'a plus d'effet.
   Réécrivez-la `ACMEFRAG_SMART_BAD_SECTOR_THRESHOLD=20`, mettez la clé dans le fichier de
   configuration, ou utilisez l'option (`--force-ssd`, `--force-health`).
-- **« DRY_RUN n'est plus lu dans l'environnement »**, **« ... pose DRY_RUN, qui n'est plus
+- **« DRY_RUN n'est pas lu dans l'environnement »** (de même pour `ACMEFRAG_DRY_RUN`), **« ... pose DRY_RUN, qui n'est plus
   lu »** ou **« DRY_RUN n'est plus un réglage »** (code 2) : remplacez `DRY_RUN=true` (dans
   l'environnement, dans l'ancien `local.conf` ou `/etc/acmefrag.conf`, ou dans un fichier de
   configuration) par `-n` ou `--dry-run` en ligne de commande ; la passe a été refusée pour
   ne pas devenir une vraie.
 - **« ... est une liste d'éléments séparés par des espaces, pas un tableau bash »** (code 2) :
-  une liste recopiée de 4.x avec parenthèses ou guillemets. Écrivez-la sur une ligne sans
+  une liste recopiée de 4.x avec parenthèses, ou des éléments entre guillemets. Écrivez-la sur une ligne sans
   eux : `SCAN_EXCLUDES=*.tmp *.part`.
 - **« /etc/acmefrag.conf n'est plus lu »** : l'ancien fichier système 4.x est
   ignoré et le passage utilise les défauts. Copiez ses lignes `CLE=valeur` dans

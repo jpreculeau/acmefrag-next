@@ -216,10 +216,14 @@ check "ancien /etc/acmefrag.conf avec DRY_RUN=true : refus code 2" eq "$lg_rc" 2
 check "ancien /etc/acmefrag.conf : le message nomme le fichier et renvoie à --dry-run" eq "$(grep -c "legacy-dry.conf.*--dry-run" "$CF/lg.err")" 1
 check "ancien /etc/acmefrag.conf : rien n'est lancé" test ! -s "$CF/lg.out"
 # shellcheck disable=SC2016  # contenus littéraux de fichiers 4.x
-for form in 'export DRY_RUN=true' 'DRY_RUN="true"' "DRY_RUN='yes'" '  DRY_RUN=1   # simulation' 'DRY_RUN=true;' 'DRY_RUN=$(echo x)' 'DRY_RUN=false\nDRY_RUN=true' 'DRY_RUN=TRUE'; do
+for form in 'export DRY_RUN=true' 'DRY_RUN="true"' "DRY_RUN='yes'" '  DRY_RUN=1   # simulation' 'DRY_RUN=true;' 'DRY_RUN=$(echo x)' 'DRY_RUN=false\nDRY_RUN=true' 'DRY_RUN=TRUE' \
+    ': "${DRY_RUN:=true}"' ': "${DRY_RUN:=false}"' 'export FOO=1 DRY_RUN=true' 'declare -x DRY_RUN=true' 'readonly DRY_RUN=true' \
+    'DRY_RUN=false; DRY_RUN=true' 'DRY_RUN=true DRY_RUN=false' 'DRY_RUN=false;' 'FOO=$DRY_RUN'; do
     legacy_rc "$form\n"; lg_rc=$?
     check "ancien fichier 4.x [$form] : refus code 2" eq "$lg_rc" 2
 done
+legacy_rc 'A=1\nexport FOO=1 DRY_RUN=true\n'
+check "ancien fichier 4.x : le refus nomme le fichier et le numéro de ligne" eq "$(grep -c 'legacy-dry.conf:2 ' "$CF/lg.err")" 1
 for form in 'DRY_RUN=false' 'DRY_RUN="false"' 'export DRY_RUN=no' 'DRY_RUN=0' 'DRY_RUN=' 'DRY_RUN=true\nDRY_RUN=false' '# DRY_RUN=true' 'X_DRY_RUN=true'; do
     legacy_rc "$form\n"; lg_rc=$?
     check "ancien fichier 4.x [$form] : pas de refus, avertissement ordinaire" eq "$lg_rc/$(grep -c 'legacy-dry.conf n.est plus lu' "$CF/lg.err")" "0/1"
@@ -243,6 +247,17 @@ check "clé DRY_RUN=false dans un fichier 5.0 : pas de refus" eq "$lg_rc" 0
 printf 'DRY_RUN=true\n' > "$CF/new-dry.conf"
 "$ROOT/AcmeFrag.sh" --lang en --print-config --config "$CF/new-dry.conf" >/dev/null 2>"$CF/lg.err"; lg_rc=$?
 check "clé DRY_RUN dans un fichier 5.0 : message en anglais" eq "$lg_rc/$(grep -c 'no longer a setting.*--dry-run' "$CF/lg.err")" "2/1"
+# shellcheck disable=SC2016  # contenus littéraux de fichiers
+for form in 'export DRY_RUN=true' ': "${DRY_RUN:=true}"' 'export FOO=1 DRY_RUN=true' 'declare -x DRY_RUN=true' 'readonly DRY_RUN=true' 'DRY_RUN=false; DRY_RUN=true' 'FOO=1 DRY_RUN=true'; do
+    printf 'A=1\n%s\n' "$form" > "$CF/new-dry.conf"
+    "$ROOT/AcmeFrag.sh" --print-config --config "$CF/new-dry.conf" >"$CF/lg.out" 2>"$CF/lg.err"; lg_rc=$?
+    check "fichier 5.0 [$form] : refus code 2, fichier:ligne, rien lancé" eq "$lg_rc/$(grep -c 'new-dry.conf:2.*--dry-run' "$CF/lg.err")/$(wc -c < "$CF/lg.out")" "2/1/0"
+done
+for form in 'DRY_RUN=false' 'DRY_RUN="no"' '# export DRY_RUN=true' 'X_DRY_RUN=true' 'DRY_RUN_X=true'; do
+    printf '%s\n' "$form" > "$CF/new-dry.conf"
+    "$ROOT/AcmeFrag.sh" --print-config --config "$CF/new-dry.conf" >/dev/null 2>&1; lg_rc=$?
+    check "fichier 5.0 [$form] : pas de refus" eq "$lg_rc" 0
+done
 echo "listes en syntaxe de tableau bash de 4.x"
 for form in "SCAN_EXCLUDES=('*.tmp' '*.part')" 'SCAN_EXCLUDES=(*.tmp *.part)' "SCAN_EXCLUDES='*.tmp' '*.part'" 'SCAN_EXCLUDES=*.tmp "*.part"' "LINK_DIRS=('a' 'b')"; do
     printf '%s\n' "$form" > "$CF/arr.conf"
@@ -251,6 +266,28 @@ for form in "SCAN_EXCLUDES=('*.tmp' '*.part')" 'SCAN_EXCLUDES=(*.tmp *.part)' "S
 done
 ACMEFRAG_SCAN_EXCLUDES="('*.tmp')" "$ROOT/AcmeFrag.sh" --print-config >/dev/null 2>"$CF/lg.err"; lg_rc=$?
 check "liste en tableau bash dans ACMEFRAG_SCAN_EXCLUDES : refus code 2" eq "$lg_rc" 2
+for form in 'SCAN_EXCLUDES=*.tmp *.part)' 'SCAN_EXCLUDES=(*.tmp' "SCAN_EXCLUDES=*.tmp '*.part'" 'LINK_DIRS=/x "/y"'; do
+    printf '%s\n' "$form" > "$CF/arr.conf"
+    "$ROOT/AcmeFrag.sh" --print-config --config "$CF/arr.conf" >/dev/null 2>&1; lg_rc=$?
+    check "liste [$form] : refus code 2" eq "$lg_rc" 2
+done
+echo "apostrophe dans un chemin (l'atelier) : acceptée"
+printf "LINK_DIRS=/srv/data/l'atelier /srv/data/b\nSCAN_EXCLUDES=*l'a*\n" > "$CF/arr.conf"
+lg_out=$("$ROOT/AcmeFrag.sh" --print-config --config "$CF/arr.conf" 2>"$CF/lg.err"); lg_rc=$?
+check "apostrophe au milieu d'un élément : acceptée" eq "$lg_rc/$(grep -c "^LINK_DIRS=/srv/data/l'atelier /srv/data/b  # --config" <<< "$lg_out")/$(grep -c "^SCAN_EXCLUDES=\*l'a\*  # --config" <<< "$lg_out")" "0/1/1"
+echo "ACMEFRAG_DRY_RUN, ACMEFRAG_FORCE_SSD, ACMEFRAG_FORCE_HEALTH : jamais lues, jamais en silence"
+for dv in true yes 1 maybe; do
+    ACMEFRAG_DRY_RUN=$dv "$ROOT/AcmeFrag.sh" --print-config >"$CF/dr.out" 2>"$CF/dr.err"; dr_rc=$?
+    check "ACMEFRAG_DRY_RUN=$dv : refus code 2, nom cité, rien lancé" eq "$dr_rc/$(grep -c 'ACMEFRAG_DRY_RUN.*--dry-run' "$CF/dr.err")/$(wc -c < "$CF/dr.out")" "2/1/0"
+done
+for dv in false no 0 FALSE; do
+    ACMEFRAG_DRY_RUN=$dv "$ROOT/AcmeFrag.sh" --print-config >"$CF/dr.out" 2>"$CF/dr.err"; dr_rc=$?
+    check "ACMEFRAG_DRY_RUN=$dv : pas de refus, un avertissement" eq "$dr_rc/$(grep -c 'ACMEFRAG_DRY_RUN -> --dry-run' "$CF/dr.err")" "0/1"
+done
+ACMEFRAG_FORCE_SSD=true ACMEFRAG_FORCE_HEALTH=true "$ROOT/AcmeFrag.sh" --print-config >"$CF/dr.out" 2>"$CF/dr.err"; dr_rc=$?
+check "ACMEFRAG_FORCE_SSD et ACMEFRAG_FORCE_HEALTH : un seul avertissement, les deux options citées" eq "$dr_rc/$(grep -c '^! ' "$CF/dr.err")/$(grep -c 'ACMEFRAG_FORCE_SSD -> --force-ssd.*ACMEFRAG_FORCE_HEALTH -> --force-health' "$CF/dr.err")" "0/1/1"
+ACMEFRAG_FORCE_SSD=true "$ROOT/AcmeFrag.sh" --lang en --print-config >/dev/null 2>"$CF/dr.err"
+check "ACMEFRAG_FORCE_SSD : message en anglais" eq "$(grep -c 'not read.*ACMEFRAG_FORCE_SSD -> --force-ssd' "$CF/dr.err")" 1
 printf 'SCAN_EXCLUDES="*.tmp *.part"\n' > "$CF/arr.conf"
 lg_out=$("$ROOT/AcmeFrag.sh" --print-config --config "$CF/arr.conf" 2>&1)
 check "liste entre guillemets englobants : acceptée (une seule paire retirée)" grep -qx 'SCAN_EXCLUDES=\*.tmp \*.part  # --config' <<< "$lg_out"
@@ -2372,15 +2409,25 @@ check "m1 root : QoS désactivée (pas de relancement) : l'avertissement sort un
 # variables 4.x exportées : retirées de l'environnement, et la liste suit la relance (--legacy-env)
 # shellcheck disable=SC2016  # développé par le faux outil
 printf '#!/usr/bin/env bash\nprintf "nice dry=%%s %%s\\n" "${DRY_RUN-unset}" "$*" >> "%s"\nexit 0\n' "$M1/appels" > "$M1/bin/nice"
-check "m1 root : DRY_RUN exporté (false) + -n : pas de refus avant la relance" eq "$(DRY_RUN=false INTEL_THRESHOLD_MO=999 m1_main -n /x | grep -c "n'est plus lu dans l'environnement")" 0
+check "m1 root : DRY_RUN exporté (false) + -n : pas de refus avant la relance" eq "$(DRY_RUN=false INTEL_THRESHOLD_MO=999 m1_main -n /x | grep -c "n'est pas lu dans l'environnement")" 0
 check "m1 root : le relancement ne reçoit plus DRY_RUN (retiré de l'environnement)" grep -q 'nice dry=unset ' "$M1/appels"
 check "m1 root : le relancement reçoit la liste des variables 4.x trouvées" grep -q -- '--legacy-env INTEL_THRESHOLD_MO,DRY_RUN' "$M1/appels"
 m1o=$(m1_main --qos-applied --legacy-env DRY_RUN,INTEL_THRESHOLD_MO -n /x)
 check "m1 root : processus relancé : -n accepté, un seul avertissement qui cite les deux variables" eq "$(grep -c '^! ' <<< "$m1o")/$(grep -c "DRY_RUN -> --dry-run.*INTEL_THRESHOLD_MO -> ACMEFRAG_INTEL_THRESHOLD_MO" <<< "$m1o")" "1/1"
-check "m1 root : processus relancé : -n ne devient pas un refus" eq "$(grep -c "n'est plus lu dans l'environnement" <<< "$m1o")" 0
+check "m1 root : processus relancé : -n ne devient pas un refus" eq "$(grep -c "n'est pas lu dans l'environnement" <<< "$m1o")" 0
 check "m1 : --legacy-env ne retient que les noms 4.x connus" eq "$(m1_main --qos-applied --legacy-env PATH,HOME,FOO -n /x | grep -c '^! ')" 0
 check "m1 : variable 4.x exportée : retirée de l'environnement des processus fils" \
     eq "$(DRY_RUN='' INTEL_THRESHOLD_MO=5 bash -c "source '$ROOT/AcmeFrag.sh'; set +e; export DRY_RUN INTEL_THRESHOLD_MO; config_legacy_env_scan; bash -c 'echo \${DRY_RUN-unset}/\${INTEL_THRESHOLD_MO-unset}'")" "unset/unset"
+
+# m2 : l'élévation par sudo transmet la liste des variables 4.x trouvées (--legacy-env), comme --lang
+: > "$SUDO_LOG"
+INTEL_THRESHOLD_MO=999 ACMEFRAG_FORCE_SSD=1 "$ROOT/AcmeFrag.sh" /x --auto --dry-run </dev/null >/dev/null 2>&1
+check "m2 sudo : la relance reçoit --legacy-env avec les noms trouvés (4.x et préfixés)" grep -q -- '--lang [a-z]* --legacy-env INTEL_THRESHOLD_MO,ACMEFRAG_FORCE_SSD ' "$SUDO_LOG"
+: > "$SUDO_LOG"
+"$ROOT/AcmeFrag.sh" /x --auto --dry-run </dev/null >/dev/null 2>&1
+check "m2 sudo : sans variable 4.x, pas de --legacy-env" test "$(grep -c -- '--legacy-env' "$SUDO_LOG")" = 0
+check "m2 sudo : le faux sudo a bien été appelé (cas valide)" test -s "$SUDO_LOG"
+: > "$SUDO_LOG"
 
 # --- m2 : annuaire muet pour « group » (délai ou erreur) : groupe jamais jugé privé
 M2="$FW/m2"; mkdir -p "$M2/bin"

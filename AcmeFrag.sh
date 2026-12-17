@@ -410,7 +410,11 @@ ensure_root() {
     # processus de l'utilisateur, voyage en --lang (sauf si l'utilisateur l'a donné).
     local -a lang_args=(--lang "$(detect_lang)") a
     for a in "$@"; do [[ "$a" == -- ]] && break; [[ "$a" == --lang ]] && lang_args=(); done
-    exec sudo -- "$ACMEFRAG_SELF" "${lang_args[@]}" "$@"
+    # Les variables 4.x trouvées (retirées de l'environnement par le balayage) suivent aussi,
+    # sous --legacy-env : le processus root, le dernier, avertit une fois.
+    local -a legacy_args=()
+    (( ${#CONFIG_LEGACY_ENV_FOUND[@]} == 0 )) || legacy_args=(--legacy-env "$(IFS=,; printf '%s' "${CONFIG_LEGACY_ENV_FOUND[*]}")")
+    exec sudo -- "$ACMEFRAG_SELF" "${lang_args[@]}" "${legacy_args[@]}" "$@"
 }
 
 # Le relancement sous nice/ionice est signalé par l'argument interne --qos-applied

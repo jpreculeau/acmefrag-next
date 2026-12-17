@@ -365,9 +365,10 @@ QOS_ENABLE=no
 
 The files are **never sourced**: no `$(...)`, no variables, no quoting rules
 beyond one pair of matching quotes around a value. A list is written on one
-line, separated by spaces (no space inside an item, no parentheses and no quotes: a 4.x bash
-array such as `SCAN_EXCLUDES=('*.tmp' '*.part')` is refused with exit code 2, write
-`SCAN_EXCLUDES=*.tmp *.part`). An unknown key or a
+line, separated by spaces (no space inside an item; a value that starts with `(` or ends with `)`,
+or an item that starts or ends with a quote, is a 4.x bash array and is refused with exit code 2:
+write `SCAN_EXCLUDES=*.tmp *.part` instead of `SCAN_EXCLUDES=('*.tmp' '*.part')`; an apostrophe
+inside an item, as in `/srv/data/l'atelier`, is an ordinary character). An unknown key or a
 malformed line gives a warning with the file and line number; for a duplicate,
 the last occurrence wins. `#` starts a comment only at the start of a line:
 after a value, it is part of the value. Booleans: `true|false|yes|no|1|0`. As
@@ -394,9 +395,15 @@ read, even by a root cron. If any is set in the environment, a warning names it 
 replacement (`ACMEFRAG_<KEY>`, a key of the configuration file, or the option), and stays visible
 with `-q`. `DRY_RUN` set to anything but `false` (`false`, `no` and `0`, in any case, count as
 `false`) is refused with exit code 2: use `-n` or `--dry-run`, so that a simulation you asked
-for never turns into a real run. The same refusal applies when the old `local.conf` or
-`/etc/acmefrag.conf` contains a `DRY_RUN=` line (read as text, never sourced) and when a
-configuration file has a `DRY_RUN` key. For tests only: `ACMEFRAG_SYSTEM_CONF` and
+for never turns into a real run. `ACMEFRAG_DRY_RUN` is treated the same way (it is not a
+setting either), and `ACMEFRAG_FORCE_SSD` or `ACMEFRAG_FORCE_HEALTH` in the environment give one
+warning naming the options `--force-ssd` and `--force-health`. The same refusal applies when
+the old `local.conf` or `/etc/acmefrag.conf` (read as text, never sourced) or a configuration
+file has a line that mentions the word `DRY_RUN` in any form other than one simple
+`DRY_RUN=false` assignment (`: "${DRY_RUN:=true}"`, `export FOO=1 DRY_RUN=true`, `declare -x`,
+`readonly`, two assignments on a line, `export DRY_RUN=true`...); the message gives the file and
+the line number. When `sudo` is needed, the names found travel to the relaunched process, so the
+warning is shown once, there, even though `sudo` clears the environment. For tests only: `ACMEFRAG_SYSTEM_CONF` and
 `ACMEFRAG_USER_CONF` replace the two paths, `ACMEFRAG_LEGACY_SYSTEM_CONF` the
 old `/etc/acmefrag.conf` checked for the warning, `ACMEFRAG_STATE_DIR` replaces the
 state directory (the trust checks still apply), `ACMEFRAG_TEST_BASH_VERSION`
@@ -556,12 +563,12 @@ sudo make it       # integration tests (loop images, no real disk touched; IT_TM
   as `SMART_BAD_SECTOR_THRESHOLD=20` or `FORCE_SSD=true` has no effect any more. Rewrite it as
   `ACMEFRAG_SMART_BAD_SECTOR_THRESHOLD=20`, put the key in the configuration file, or use the
   option (`--force-ssd`, `--force-health`).
-- **"DRY_RUN is no longer read from the environment"**, **"... sets DRY_RUN, which is no longer
-  read"** or **"DRY_RUN is no longer a setting"** (exit code 2): replace `DRY_RUN=true` (in the
+- **"DRY_RUN is not read from the environment"** (also for `ACMEFRAG_DRY_RUN`), **"... sets DRY_RUN,
+  which is no longer read"** or **"DRY_RUN is no longer a setting"** (exit code 2): replace `DRY_RUN=true` (in the
   environment, in the old `local.conf` or `/etc/acmefrag.conf`, or in a configuration file) by
   `-n` or `--dry-run` on the command line; the run was refused so that it does not become a real one.
 - **"... is a space-separated list, not a bash array"** (exit code 2): a list copied from 4.x
-  with parentheses or quotes. Write it on one line without them: `SCAN_EXCLUDES=*.tmp *.part`.
+  with parentheses, or items wrapped in quotes. Write it on one line without them: `SCAN_EXCLUDES=*.tmp *.part`.
 - **"Disk type unknown"**: the kernel does not say whether the disk is rotational
   (`lsblk -o NAME,ROTA`). Use `--force-ssd` if you are sure it is a hard disk.
 - **"Refused: ... can be modified by another account"**: see
