@@ -13,3 +13,6 @@
 - The health history moves from `REPORT_DIR/sante/` to `<state>/health/` (derived from the state directory, not configurable).
 - The lock is the file `${XDG_RUNTIME_DIR:-/run/user/UID}/acmefrag.lock` (`/run/acmefrag.lock` for root; `<state>/acmefrag.lock` if the runtime directory is missing, never `/tmp`). A symbolic link in its place is refused (exit 8). Exit code 4 is unchanged.
 - State and report directories are created with mode `0700`. The old `reports/` directory next to the code is no longer used; it is neither migrated nor deleted, and a warning mentions it while it exists.
+- Root without `SUDO_USER` uses `/var/log/acmefrag` only if `/var/log` is safe (not writable by a non-root group, no symbolic link); otherwise it uses `/var/lib/acmefrag`. If neither parent is safe, AcmeFrag exits with code 8 and names the directory and the reason. The same system directory is the fallback of the sudo case.
+- A health history left in `REPORT_DIR/sante/` is not read any more (it is neither migrated nor deleted): a warning says so and gives the new location, because the SMART guard starts from scratch.
+- A special file (such as a FIFO) in place of the lock file is refused (exit 8). `getent` is bounded by a 10 s timeout. `ACMEFRAG_STATE_DIR` is a test-only variable.

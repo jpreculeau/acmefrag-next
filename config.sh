@@ -56,7 +56,8 @@ config_set_defaults() {
     # --- Rapports ------------------------------------------------------------------
     # CSV + journaux. Vide = <état>/reports, résolu après la lecture des fichiers
     # (AcmeFrag.sh : resolve_state_paths) ; <état> = ${XDG_STATE_HOME:-~/.local/state}/acmefrag
-    # (celui de SUDO_USER sous sudo), ou /var/log/acmefrag pour root sans SUDO_USER.
+    # (celui de SUDO_USER sous sudo), ou /var/log/acmefrag (/var/lib/acmefrag si /var/log n'est pas sûr) pour root sans
+    # SUDO_USER. ACMEFRAG_STATE_DIR (essais seulement) impose ce dossier, contrôles de confiance gardés.
     REPORT_DIR=""
     REPORT_MAX_AGE_DAYS=30
 

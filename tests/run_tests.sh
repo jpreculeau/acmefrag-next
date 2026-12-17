@@ -788,7 +788,7 @@ check "state_dir_untrusted_home : ancêtre existant refusé -> /var/log/acmefrag
 check "state_dir_untrusted_home : raison dans STATE_NOTE" \
     bash -c "$(stsrc "[[ \$1 != '$ST' ]]"); PATH='$ST/bin':\$PATH SUDO_USER=sudo; _state_resolve; [[ \$STATE_DIR == /var/log/acmefrag && \$STATE_NOTE == *'$ST/faux/.local/state/acmefrag'* ]]"
 check "state_dir_untrusted_home : le plus proche ancêtre existant est contrôlé, comme parent à compléter" \
-    eq "$(bash -c "$(stsrc 'echo "$*" >> '"$ST"'/appels; return 0'); PATH='$ST/bin':\$PATH SUDO_USER=sudo; state_dir >/dev/null; cat '$ST/appels'")" "$ST parent"
+    eq "$(bash -c "$(stsrc 'echo "$*" >> '"$ST"'/appels; return 0'); PATH='$ST/bin':\$PATH SUDO_USER=sudo; state_dir >/dev/null; tail -n 1 '$ST/appels'")" "$ST parent"
 mkdir -p "$ST/faux/.local/state/acmefrag"
 check "state_dir_trusted_existing : dossier existant contrôlé tel quel" \
     eq "$(bash -c "$(stsrc "[[ \$1 != '$ST/faux/.local/state/acmefrag' ]]"); PATH='$ST/bin':\$PATH SUDO_USER=sudo; state_dir" 2>/dev/null)" /var/log/acmefrag
@@ -839,6 +839,30 @@ rm -f "$ST/run/acmefrag.lock"
 echo "PRÉCIEUX" > "$ST/victime"; ln -s "$ST/victime" "$ST/run/acmefrag.lock"
 check "lock : lien symbolique posé -> code 8, cible intacte" \
     bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; export XDG_RUNTIME_DIR='$ST/run'; (acquire_lock) >/dev/null 2>&1; rc=\$?; [[ \$rc -eq 8 && \$(cat '$ST/victime') == PRÉCIEUX ]]"
+rm -f "$ST/run/acmefrag.lock"
+
+echo "chemins : /var/log non fiable (groupe inscriptible), repli /var/lib"
+check "state_dir_root_cron : /var/log non fiable -> /var/lib/acmefrag, sans avertissement" \
+    bash -c "$(stsrc "[[ \$1 != /var/log ]]"); unset SUDO_USER; resolve_state_paths 2>'$ST/w.out'; [[ \$STATE_DIR == /var/lib/acmefrag && ! -s '$ST/w.out' ]]"
+check "state_dir_root_cron : /var/log fiable -> /var/log/acmefrag" \
+    bash -c "$(stsrc "[[ \$1 != /var/lib ]]"); unset SUDO_USER; _state_resolve; [[ \$STATE_DIR == /var/log/acmefrag && -z \$STATE_NOTE ]]"
+check "repli sudo non fiable + /var/log non fiable -> /var/lib/acmefrag" \
+    eq "$(bash -c "$(stsrc "[[ \$1 != /var/log && \$1 != '$ST' ]]"); PATH='$ST/bin':\$PATH SUDO_USER=sudo; state_dir" 2>/dev/null)" /var/lib/acmefrag
+check "ni /var/log ni /var/lib fiables -> code 8, les deux dossiers cités" \
+    bash -c "$(stsrc "[[ \$1 != /var/log && \$1 != /var/lib ]]"); unset SUDO_USER; out=\$( (resolve_state_paths) 2>&1); rc=\$?; [[ \$rc -eq 8 && \$out == *'/var/log '* && \$out == *'/var/lib '* ]]"
+
+echo "chemins : ancien historique santé de REPORT_DIR"
+mkdir -p "$ST/rd/sante"
+check "REPORT_DIR/sante existant : une ligne d'avertissement (non repris, nouvel emplacement), rien supprimé" \
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; REPORT_DIR='$ST/rd'; out=\$(XDG_STATE_HOME=/xdg resolve_state_paths 2>&1); [[ \$(grep -c . <<< \"\$out\") -eq 1 && \$out == *'$ST/rd/sante'* && \$out == *'/xdg/acmefrag/health'* && -d '$ST/rd/sante' ]]"
+rmdir "$ST/rd/sante"
+check "pas de REPORT_DIR/sante : aucun avertissement" \
+    eq "$(REPORT_DIR="$ST/rd" XDG_STATE_HOME=/xdg bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; REPORT_DIR='$ST/rd'; resolve_state_paths" 2>&1)" ""
+
+echo "verrou : fichier spécial refusé"
+mkfifo "$ST/run/acmefrag.lock"
+check "lock : FIFO posée -> code 8 sans blocage" \
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; export XDG_RUNTIME_DIR='$ST/run'; (timeout 5 bash -c 'acquire_lock' 2>/dev/null; true); (acquire_lock) >/dev/null 2>&1 & p=\$!; sleep 1; if kill -0 \$p 2>/dev/null; then kill \$p; exit 1; fi; wait \$p; [[ \$? -eq 8 ]]"
 rm -f "$ST/run/acmefrag.lock"
 
 echo "rien n'est écrit dans le dossier du code"

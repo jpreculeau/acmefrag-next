@@ -116,7 +116,7 @@ source "${ACMEFRAG_HOME}/lib/common.sh"
 # les contrôles de confiance de require_state_dirs s'y appliquent quand même.
 _state_resolve() {
     local home base d
-    STATE_NOTE=""
+    STATE_NOTE="" STATE_FATAL=""
     if [[ "${ACMEFRAG_STATE_DIR:-}" == /* ]]; then STATE_DIR="$ACMEFRAG_STATE_DIR"; return 0; fi
     if ! is_root; then
         if [[ "${XDG_STATE_HOME:-}" == /* ]]; then STATE_DIR="${XDG_STATE_HOME%/}/acmefrag"
@@ -124,9 +124,9 @@ _state_resolve() {
         else STATE_DIR=""; fi
         return 0
     fi
-    STATE_DIR=/var/log/acmefrag
+    _state_system_dir
     [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] || return 0
-    home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6) || home=""
+    home=$(timeout 10 getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6) || home=""
     if [[ "$home" != /* ]]; then
         STATE_NOTE="dossier personnel de $SUDO_USER introuvable"
         return 0
@@ -142,13 +142,29 @@ _state_resolve() {
     STATE_NOTE="$base non utilisé : $d $UNTRUSTED_WHY"
 }
 
+# Dossier d'état système de root : /var/log/acmefrag si /var/log est sûr (sur
+# certains systèmes, /var/log est inscriptible par un groupe : un de ses membres
+# pourrait remplacer le dossier par un lien), sinon /var/lib/acmefrag (dossier
+# d'état FHS, choix normal sans avertissement) ; si aucun des deux parents n'est
+# sûr, STATE_DIR est vide et STATE_FATAL dit lequel et pourquoi (code 8).
+_state_system_dir() {
+    STATE_FATAL=""
+    if root_may_use /var/log; then STATE_DIR=/var/log/acmefrag
+    elif root_may_use /var/lib; then STATE_DIR=/var/lib/acmefrag
+    else
+        STATE_DIR=""
+        STATE_FATAL="/var/log $UNTRUSTED_WHY ; /var/lib $UNTRUSTED_WHY"
+    fi
+}
+
 # Dossier d'état, sur la sortie standard
-state_dir() { local STATE_DIR STATE_NOTE; _state_resolve; printf '%s\n' "$STATE_DIR"; }
+state_dir() { local STATE_DIR STATE_NOTE STATE_FATAL; _state_resolve; printf '%s\n' "$STATE_DIR"; }
 
 # Après la configuration : résout STATE_DIR et le défaut de REPORT_DIR
 # (<état>/reports) ; avertit d'un repli et de l'ancien dossier reports du code.
 resolve_state_paths() {
     _state_resolve
+    [[ -z "$STATE_FATAL" ]] || die "$EXIT_UNTRUSTED" "Dossier d'état refusé : $STATE_FATAL."
     [[ -z "$STATE_NOTE" ]] || _config_warn "dossier d'état : repli sur $STATE_DIR ($STATE_NOTE)"
     if [[ -z "$REPORT_DIR" && -n "$STATE_DIR" ]]; then
         REPORT_DIR="${STATE_DIR}/reports"
@@ -156,6 +172,9 @@ resolve_state_paths() {
     fi
     if [[ -d "${ACMEFRAG_HOME}/reports" && "$REPORT_DIR" != "${ACMEFRAG_HOME}/reports" ]]; then
         _config_warn "${ACMEFRAG_HOME}/reports n'est plus utilisé (rapports dans ${REPORT_DIR:-?}) ; ses anciens fichiers ne sont ni migrés ni supprimés"
+    fi
+    if [[ -n "$REPORT_DIR" && -d "$REPORT_DIR/sante" ]]; then
+        _config_warn "$REPORT_DIR/sante n'est plus lu : l'historique santé est maintenant dans ${STATE_DIR}/health (le garde-fou repart de zéro ; déplacez-y les fichiers .tsv pour le garder)"
     fi
     return 0
 }
@@ -221,7 +240,8 @@ CONFIGURATION
     SUDO_USER sous sudo), variables ACMEFRAG_<CLE>, options. Rapports et
     journaux : REPORT_DIR (défaut : <état>/reports), où <état> est
     \${XDG_STATE_HOME:-~/.local/state}/acmefrag (celui de SUDO_USER sous sudo),
-    ou /var/log/acmefrag pour root sans SUDO_USER ; historique santé : <état>/health ;
+    ou /var/log/acmefrag pour root sans SUDO_USER (/var/lib/acmefrag si /var/log est
+    modifiable par un groupe) ; historique santé : <état>/health ;
     verrou : \${XDG_RUNTIME_DIR:-/run/user/UID}/acmefrag.lock (/run/acmefrag.lock pour
     root). sudo efface en général les variables d'environnement. L'ancien local.conf
     n'est plus lu.
@@ -384,7 +404,8 @@ acquire_lock() {
     local lock old_umask
     command -v flock >/dev/null 2>&1 || die "$EXIT_ERROR" "flock introuvable (paquet util-linux)."
     lock=$(lock_path)
-    [[ -L "$lock" ]] && die "$EXIT_UNTRUSTED" "Verrou refusé (lien symbolique) : $lock"
+    [[ -L "$lock" || ( -e "$lock" && ! -f "$lock" ) ]] \
+        && die "$EXIT_UNTRUSTED" "Verrou refusé (lien symbolique ou fichier spécial) : $lock"
     old_umask=$(umask); umask 077
     exec {LOCK_FD}>> "$lock" || { umask "$old_umask"; die "$EXIT_ERROR" "Verrou illisible : $lock"; }
     umask "$old_umask"
