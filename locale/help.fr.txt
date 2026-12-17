@@ -1,0 +1,36 @@
+
+UTILISATION   acmefrag [DOSSIER] [OPTIONS]
+  DOSSIER : dossier à traiter ; sans argument, DEFAULT_TARGET (configuration).
+
+MODES
+  --auto           Scan + défragmentation des premiers fichiers éligibles
+                   (défaut hors terminal, ex. cron)
+  --interactive    Menu interactif (défaut dans un terminal)
+  --health         Santé du disque qui porte DOSSIER (SMART, lecture seule)
+
+OPTIONS
+  -s, --threshold N     Seuil intelligent en Mo par extent (4096 ; 0 = tout)
+  -t, --top N           Fichiers éligibles traités en mode auto (10)
+  -e, --min-extents N   Extents minimum pour traiter un fichier (2)
+  -n, --dry-run         Simule : aucune modification
+      --force-ssd       Autorise un SSD (déconseillé)
+      --force-health    Défragmente malgré une mauvaise santé (déconseillé)
+      --no-monitor      Désactive la surveillance SMART / température
+      --no-qos          Ne bride pas CPU et E/S
+      --config FICHIER  Lit ce seul fichier de configuration
+      --print-config    Affiche chaque réglage et son origine
+  -q, --quiet           Sortie réduite ;  -v, --verbose : détaillée (cumulable)
+      --no-color        Sans couleur ;  --lang fr|en : langue des messages
+      --format text|json  Format de la sortie
+  -h, --help            Cette aide ;  -V, --version : version
+
+Anciens noms français acceptés : --seuil, --sante, --force-sante, --aide.
+-q et -v s'excluent (code 2). -n signifiait --top en 4.x : utilisez -t.
+
+EXEMPLES
+  acmefrag /srv/data --dry-run       voir ce qui serait fait
+  acmefrag /srv/data -s 0 -t 50 --auto
+  acmefrag /srv/data --health        santé du disque (cron)
+
+Configuration, chemins (journal, rapports, verrou), règles de sécurité et
+codes de sortie : voir le README et docs/exit-codes.md.

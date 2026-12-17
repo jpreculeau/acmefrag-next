@@ -26,7 +26,7 @@ required_tools_for() {
 
 check_directory_exists() {
     [[ -d "$1" ]] && return 0
-    err "Le dossier $1 n'existe pas." "Vérifiez le chemin (ou le montage du disque)."
+    err "$(t err_dir_missing "$1")" "$(t todo_dir_missing)"
     return 1
 }
 
@@ -34,10 +34,10 @@ check_filesystem_type() {
     local fs
     fs=$(fs_type "$1")
     if is_supported_fs "$fs"; then
-        ok "Système de fichiers : ${fs^^} ($(fs_source "$1") monté sur $(fs_target "$1"))"
+        ok "$(t ok_fs "${fs^^}" "$(fs_source "$1")" "$(fs_target "$1")")"
         return 0
     fi
-    err "Système de fichiers '${fs:-inconnu}' non supporté" "Visez un dossier XFS ou EXT4." "supportés : ${SUPPORTED_FS_TYPES[*]}"
+    err "$(t err_fs_unsupported "${fs:-$(t fs_unknown)}")" "$(t todo_fs_unsupported)" "$(t why_fs_supported "${SUPPORTED_FS_TYPES[*]}")"
     return 1
 }
 
@@ -47,10 +47,10 @@ check_not_root_fs() {
     # Comparaison par numéro de périphérique : un bind mount du FS racine est refusé aussi
     [[ "$(fs_devno "$1")" != "$(fs_devno /)" ]] && return 0
     if is_true "$ALLOW_ROOT_FS"; then
-        warn "La cible est sur le FS racine (autorisé par ALLOW_ROOT_FS)."
+        warn "$(t warn_root_fs_allowed)"
         return 0
     fi
-    err "$1 est sur le système de fichiers racine : refus." "Montez le disque, ou autorisez la racine avec ALLOW_ROOT_FS." "le disque n'est peut-être pas monté"
+    err "$(t err_root_fs "$1")" "$(t todo_root_fs)" "$(t why_root_fs)"
     return 1
 }
 
@@ -58,21 +58,21 @@ check_mounted_rw() {
     local opts
     opts=$(fs_options "$1")
     [[ ",$opts," == *",rw,"* ]] && return 0
-    err "$(fs_target "$1") est monté en lecture seule." "Remontez-le en lecture-écriture (mount -o remount,rw)."
+    err "$(t err_ro "$(fs_target "$1")")" "$(t todo_ro)"
     return 1
 }
 
 check_ssd_warning() {
     case "$(disk_kind "$1")" in
-        hdd) ok "Disque mécanique (HDD) : défragmentation utile"; return 0 ;;
-        ssd) warn "Le disque est un SSD/NVMe : la défragmentation use la mémoire flash sans gain." ;;
-        *)   warn "Type de disque indéterminé : peut-être un SSD." ;;
+        hdd) ok "$(t ok_hdd)"; return 0 ;;
+        ssd) warn "$(t warn_ssd)" ;;
+        *)   warn "$(t warn_disk_unknown)" ;;
     esac
     if is_true "$ALLOW_SSD_DEFRAG" || is_true "$FORCE_SSD"; then
-        warn "Forcé par --force-ssd / ALLOW_SSD_DEFRAG : à vos risques et périls."
+        warn "$(t warn_ssd_forced)"
         return 0
     fi
-    err "Défragmentation refusée pour protéger un SSD possible" "--force-ssd pour passer outre (déconseillé)." "elle use la mémoire flash sans gain"
+    err "$(t err_ssd_refused)" "$(t todo_ssd)" "$(t why_ssd)"
     return 1
 }
 
@@ -83,19 +83,19 @@ check_required_tools() {
         command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
     done
     if (( ${#missing[@]} > 0 )); then
-        err "Outils manquants : ${missing[*]}" "Installez xfsprogs, e2fsprogs et util-linux (sudo apt install xfsprogs e2fsprogs util-linux)."
+        err "$(t err_tools_missing "${missing[*]}")" "$(t todo_tools_missing)"
         return 1
     fi
-    ok "Outils requis présents"
+    ok "$(t ok_tools)"
     for tool in smartctl ionice; do
-        command -v "$tool" >/dev/null 2>&1 || warn "Optionnel absent : $tool"
+        command -v "$tool" >/dev/null 2>&1 || warn "$(t warn_optional_missing "$tool")"
     done
     return 0
 }
 
 run_security_checks() {
     local target="$1"
-    title "Vérifications de sécurité"
+    title "$(t step_security)"
     # Refus de sécurité : retour 1 (main sort en EXIT_REFUSED) ; outil du FS absent :
     # EXIT_DEPENDENCY (main le reprend tel quel)
     { check_directory_exists "$target" &&
@@ -105,7 +105,7 @@ run_security_checks() {
       check_ssd_warning "$target"; } || return 1
     check_required_tools "$target" || return "$EXIT_DEPENDENCY"
     check_disk_health "$target" || return 1
-    ok "Toutes les vérifications sont passées"
+    ok "$(t ok_all_checks)"
 }
 
 # Montages XFS/EXT4 candidats (hors racine), un par ligne
@@ -125,21 +125,21 @@ prompt_target_directory() {
     {
         echo ""
         if (( ${#disks[@]} > 0 )); then
-            echo "📦 Montages XFS/EXT4 détectés :"
-            for i in "${!disks[@]}"; do echo "   $((i + 1)). $(printable "${disks[$i]}")"; done
+            printf '%s\n' "$(t menu_mounts_found)"
+            for i in "${!disks[@]}"; do printf '   %d. %s\n' "$((i + 1))" "$(printable "${disks[$i]}")"; done
         else
-            echo "⚠️  Aucun montage XFS/EXT4 détecté hors racine."
+            printf '%s\n' "$(t menu_no_mounts)"
         fi
-        echo "   C. Saisir un chemin"
+        printf '   %s\n' "$(t menu_enter_path)"
     } >&2
-    read -rp "🔍 Votre choix : " choice
+    read -rp "$(t prompt_choice) " choice
     if is_uint "$choice" && (( choice >= 1 && choice <= ${#disks[@]} )); then
         printf '%s\n' "${disks[$((choice - 1))]}"
     elif [[ "$choice" == [Cc] ]]; then
-        read -rp "   Chemin > " path
-        [[ -d "$path" ]] || { err "Chemin introuvable : $path"; return 1; }
+        read -rp "   $(t prompt_path) " path
+        [[ -d "$path" ]] || { err "$(t err_path_missing "$path")"; return 1; }
         printf '%s\n' "$path"
     else
-        err "Choix invalide"; return 1
+        err "$(t err_bad_choice)"; return 1
     fi
 }

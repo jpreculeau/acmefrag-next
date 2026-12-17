@@ -19,8 +19,10 @@
 #     other processes (the monitor) only append one short line at a time.
 #     If the log cannot be written, one warning goes to stderr and the run
 #     continues: the log is not a safety mechanism.
-#     User-facing texts are still in French here; they move to the message
-#     catalogue with the language work.
+#     Texts do not live here: callers pass messages already built with t (see
+#     lib/i18n.sh). The few fixed words of this module (the labels of the
+#     three-part error, the log note, the log-failure warning) are catalogue keys.
+#     The "step:" and "verdict:" prefixes of log lines are structure, not text.
 #
 # FR: Un seul endroit pour tout ce que l'utilisateur lit et tout ce qui va au
 #     journal. La console (sortie pour humains) va sur le descripteur OUT_FD
@@ -42,8 +44,11 @@
 #     font qu'ajouter une ligne courte à la fois. Si le journal est
 #     inscriptible nulle part : un avertissement sur stderr, l'exécution
 #     continue (le journal n'est pas un mécanisme de sécurité).
-#     Les textes affichés sont encore en français ici ; ils iront au catalogue
-#     de messages avec le travail sur les langues.
+#     Les textes ne vivent pas ici : les appelants passent des messages déjà
+#     construits avec t (voir lib/i18n.sh). Les rares mots fixes de ce module
+#     (libellés de l'erreur en trois parties, note du journal, avertissement de
+#     journal indisponible) sont des clés du catalogue. Les préfixes « step: » et
+#     « verdict: » des lignes du journal sont de la structure, pas du texte.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Jean-Philippe Reculeau — voir LICENSE
@@ -61,11 +66,6 @@
 OUT_FD=1
 LOG_FILE="" LOG_OK=false LOG_WARNED="" LOG_SIZE=-1 LOG_OWNER_PID="" LOG_WRITES=0
 LOG_MAX_BYTES=1048576 LOG_KEEP=5 STEP_T0=$SECONDS VERDICT_DONE=""
-
-# EN: Labels of the three-part error (to move to the catalogue).
-# FR: Libellés de l'erreur en trois parties (à déplacer vers le catalogue).
-OUT_LABEL_WHY="Pourquoi"
-OUT_LABEL_TODO="À faire"
 
 # --- Neutralising text / Neutralisation du texte -----------------------------
 
@@ -179,13 +179,15 @@ out_mark() {
 # FR: Erreur sur stderr à toute verbosité, en trois parties au plus : quoi ($1),
 #     quoi faire ($2, facultatif), pourquoi ($3, facultatif). Journal : ERROR.
 out_error() {
-    local entry="$1"
-    [[ -z "${3:-}" ]] || entry+=" — ${OUT_LABEL_WHY} : $3"
-    [[ -z "${2:-}" ]] || entry+=" — ${OUT_LABEL_TODO} : $2"
+    local entry="$1" why="" todo=""
+    [[ -z "${3:-}" ]] || t_to why out_why_fmt "$3"
+    [[ -z "${2:-}" ]] || t_to todo out_todo_fmt "$2"
+    [[ -z "$why" ]] || entry+=" — $why"
+    [[ -z "$todo" ]] || entry+=" — $todo"
     log_write ERROR "$entry"
     _out_mark_line fail 2 "$1"
-    [[ -z "${3:-}" ]] || _out_line 2 "  ${OUT_LABEL_WHY} : $3"
-    [[ -z "${2:-}" ]] || _out_line 2 "  ${OUT_LABEL_TODO} : $2"
+    [[ -z "$why" ]] || _out_line 2 "  $why"
+    [[ -z "$todo" ]] || _out_line 2 "  $todo"
     return 0
 }
 
@@ -271,8 +273,9 @@ out_final() {
 # EN: Where the log is, for the verdict line.
 # FR: Où est le journal, pour la ligne de verdict.
 log_note() {
-    if [[ "$LOG_OK" == true ]]; then printf 'Journal : %s\n' "$LOG_FILE"
-    else printf 'journal indisponible\n'; fi
+    if [[ "$LOG_OK" == true ]]; then t log_note "$LOG_FILE"
+    else t log_note_none; fi
+    printf '\n'
 }
 
 # --- Log / Journal ------------------------------------------------------------
@@ -288,8 +291,10 @@ _log_unavailable() {
     # FR: seul le processus qui a ouvert le journal avertit : une fois par exécution, pas par sous-shell.
     [[ "$BASHPID" == "$LOG_OWNER_PID" ]] || return 0
     LOG_WARNED=1
-    local why="${1:-erreur d écriture}"
-    _out_mark_line warn 2 "Journal indisponible (${LOG_FILE} : ${why}) ; l'exécution continue sans journal."
+    local why="${1:-}" msg
+    [[ -n "$why" ]] || t_to why log_err_write
+    t_to msg warn_log_unavailable "$LOG_FILE" "$why"
+    _out_mark_line warn 2 "$msg"
 }
 
 # EN: Opens the log (creates it with mode 0600) and rotates it if it is already
@@ -321,7 +326,7 @@ _log_rotate() {
         done
         mv -f -- "$LOG_FILE" "${LOG_FILE}.1"
         ( umask 077; : >> "$LOG_FILE" )
-    } 2>/dev/null || { _log_unavailable "rotation impossible"; return 0; }
+    } 2>/dev/null || { local rwhy; t_to rwhy log_err_rotate; _log_unavailable "$rwhy"; return 0; }
     chmod 0600 -- "$LOG_FILE" 2>/dev/null || true
     LOG_SIZE=0
 }
@@ -358,7 +363,7 @@ log_write() {
     if printf '%s\n' "$line" >> "$LOG_FILE" 2>/dev/null; then
         if [[ "$BASHPID" == "$LOG_OWNER_PID" ]]; then LOG_SIZE=$((LOG_SIZE + bytes)); fi
     else
-        _log_unavailable "écriture impossible"
+        local wwhy; t_to wwhy log_err_write2; _log_unavailable "$wwhy"
     fi
     return 0
 }

@@ -35,6 +35,10 @@ TMP_FILES=()
 # --- Console et journal ------------------------------------------------------
 # Tout l'affichage et le journal vivent dans lib/output.sh (voir son en-tête) ;
 # ces fonctions courtes en gardent les noms historiques.
+# Les messages passent par le catalogue (lib/i18n.sh, qui charge le lecteur de
+# lib/config.sh) ; l'affichage en dépend à l'exécution seulement.
+# shellcheck source=lib/i18n.sh
+source "${BASH_SOURCE[0]%/*}/i18n.sh"
 # shellcheck source=lib/output.sh
 source "${BASH_SOURCE[0]%/*}/output.sh"
 
@@ -57,7 +61,7 @@ check_dependencies() {
         command -v "$t" >/dev/null 2>&1 || missing+=("$t")
     done
     (( ${#missing[@]} == 0 )) \
-        || die "$EXIT_DEPENDENCY" "Outil(s) requis absent(s) : ${missing[*]} (paquets util-linux, e2fsprogs, coreutils)."
+        || die "$EXIT_DEPENDENCY" "$(t err_missing_tools "${missing[*]}")"
 }
 
 # Entier positif sans zéro initial : « 08 » serait lu en octal par (( )) et échouerait

@@ -14,6 +14,8 @@ mkdir "$WORK/acmefrag"
 tar -C "$SOURCE" --exclude=./.git --exclude=./local.conf --exclude=./reports -cf - . | tar -C "$WORK/acmefrag" -xf -
 # Dossier d'état d'essai : root écrirait sinon dans /var/log/acmefrag
 export ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF=/nonexistent ACMEFRAG_STATE_DIR="$WORK/etat"
+# Les contrôles ci-dessous lisent des messages français : langue imposée (AcmeFrag ne force plus LC_ALL).
+export LC_ALL=C.UTF-8
 ACME="$WORK/acmefrag/AcmeFrag.sh"
 PASS=0 FAIL=0
 MNT="" LOOP=""

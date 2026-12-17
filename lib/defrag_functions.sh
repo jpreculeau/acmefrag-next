@@ -86,7 +86,8 @@ DEFRAG_FAIL_SHOWN=0 DEFRAG_FAIL_HIDDEN=0
 # préfixe « [heure] (taille) nom » est dans _DF_PREFIX. Réussite et fichier ignoré :
 # à partir de -v (journal : INFO, WARN pour un ignoré). Échec : stderr, journal ERROR.
 _file_report() {
-    local line="${_DF_PREFIX} : $2"
+    local line
+    t_to line file_line "$_DF_PREFIX" "$2"
     case "$1" in
         info) out_detail "$line" INFO ;;
         warn) out_detail "$line" WARN ;;
@@ -102,7 +103,7 @@ _file_report() {
 # $5 = cible. Retour : 0 (traité, ignoré ou en échec : voir les compteurs STAT_*)
 defrag_file() {
     local path="$1" extents="$2" bytes="$3" fs="$4" target="$5"
-    local name age avail after rc output reason out now shown
+    local name age avail after rc output reason out now shown msg
     local -a cmd=()
     printable_to name "${path##*/}"
     (( ${#name} > 45 )) && name="${name:0:42}..."
@@ -110,28 +111,28 @@ defrag_file() {
     printf -v _DF_PREFIX '[%s] (%6s) %-45s' "$now" "$(human_size "$bytes")" "$name"
 
     if [[ ! -e "$path" && ! -L "$path" ]]; then
-        _file_report warn "Disparu depuis le scan"
+        _file_report warn "$(t file_vanished)"
         STAT_SKIPPED=$((STAT_SKIPPED + 1)); return 0
     fi
     if ! path_in_target "$path" "$target"; then
-        _file_report warn "Hors de la cible ou lien symbolique"
+        _file_report warn "$(t file_outside)"
         STAT_SKIPPED=$((STAT_SKIPPED + 1)); return 0
     fi
     age=$(file_age_min "$path" || echo 0)
     if (( age < MIN_FILE_AGE_MIN )); then
-        _file_report warn "Modifié il y a ${age} min (écriture en cours ?)"
+        _file_report warn "$(t file_recent "$age")"
         STAT_SKIPPED=$((STAT_SKIPPED + 1)); return 0
     fi
     avail=$(fs_avail_bytes "$path")
     if is_uint "$avail" && (( avail < bytes )); then
-        _file_report fail "Espace libre insuffisant ($(human_size "$bytes") requis)"
+        _file_report fail "$(t file_no_space "$(human_size "$bytes")")"
         STAT_FAILED=$((STAT_FAILED + 1)); return 0
     fi
 
     mapfile -d '' -t cmd < <(_defrag_cmd "$fs" "$path")
     if is_true "$DRY_RUN"; then
         printable_to shown "${cmd[*]}"
-        _file_report info "[SIMULATION] ${shown} (${extents} extents)"
+        _file_report info "$(t file_simulated "$shown" "$extents")"
         STAT_SIMULATED=$((STAT_SIMULATED + 1)); return 0
     fi
 
@@ -146,24 +147,25 @@ defrag_file() {
         printable_to reason "${output//[[:space:]]/ }"
         while [[ "$reason" == *"  "* ]]; do reason="${reason//  / }"; done
         reason="${reason:0:300}"
-        if (( rc == 0 )); then out_detail "${cmd[0]} : ${reason}" DEBUG
-        else log_write ERROR "${cmd[0]} (code ${rc}) : ${reason}"; fi
+        if (( rc == 0 )); then t_to msg log_tool_output "${cmd[0]}" "$reason"; out_detail "$msg" DEBUG
+        else t_to msg log_tool_failed "${cmd[0]}" "$rc" "$reason"; log_write ERROR "$msg"; fi
     fi
     if is_true "$STOPPED_BY_MONITOR"; then
-        _file_report fail "Arrêté par la surveillance : $(monitor_stop_reason)"
+        _file_report fail "$(t file_stopped "$(monitor_stop_reason)")"
         STAT_FAILED=$((STAT_FAILED + 1)); return 0
     fi
 
     after=$(file_extents "$path")
     if is_uint "$after" && (( after < extents )); then
-        _file_report info "${extents} → ${after} extents (-$((extents - after)))"
+        _file_report info "$(t file_gain "$extents" "$after" "$((extents - after))")"
         STAT_OK=$((STAT_OK + 1))
     elif (( rc == 0 )); then
-        _file_report info "Aucun gain possible (${after:-$extents} extents)"
+        _file_report info "$(t file_nogain "${after:-$extents}")"
         STAT_ALREADY=$((STAT_ALREADY + 1))
     else
         reason="${reason:0:70}"
-        _file_report fail "Échec (code ${rc}) : ${reason:-sans message}"
+        [[ -n "$reason" ]] || t_to reason file_no_message
+        _file_report fail "$(t file_failed "$rc" "$reason")"
         STAT_FAILED=$((STAT_FAILED + 1))
     fi
     return 0
@@ -174,18 +176,20 @@ defrag_file() {
 # début de l'étape (le menu enchaîne plusieurs étapes : seul ce qu'elle a fait compte).
 _defrag_step() {
     local ok=$((STAT_OK - $1)) already=$((STAT_ALREADY - $2)) skipped=$((STAT_SKIPPED - $3))
-    local failed=$((STAT_FAILED - $4)) sim=$((STAT_SIMULATED - $5)) status=ok msg
+    local failed=$((STAT_FAILED - $4)) sim=$((STAT_SIMULATED - $5)) status=ok msg part
     if (( ok + already + skipped + failed + sim == 0 )); then
-        msg="Défragmentation : aucun fichier éligible"
+        t_to msg step_defrag_none
     else
-        msg="Défragmentation :"
-        (( sim > 0 ))     && msg+=" ${sim} simulé(s),"
-        (( ok > 0 ))      && msg+=" ${ok} défragmenté(s),"
-        (( already > 0 )) && msg+=" ${already} sans gain,"
-        (( skipped > 0 )) && msg+=" ${skipped} ignoré(s),"
-        (( failed > 0 ))  && msg+=" ${failed} échec(s),"
-        msg="${msg%,}"
-        (( DEFRAG_FAIL_HIDDEN > 0 )) && msg+=" (${DEFRAG_FAIL_HIDDEN} échec(s) non affichés : voir le journal)"
+        t_to msg defrag_head
+        # EN: the parts are joined by ", " (punctuation, the same in both languages).
+        # FR: les parties sont jointes par « , » (ponctuation, la même dans les deux langues).
+        local sep=" "
+        if (( sim > 0 ));     then t_to part defrag_part_simulated "$sim";     msg+="${sep}${part}"; sep=", "; fi
+        if (( ok > 0 ));      then t_to part defrag_part_ok "$ok";             msg+="${sep}${part}"; sep=", "; fi
+        if (( already > 0 )); then t_to part defrag_part_already "$already";   msg+="${sep}${part}"; sep=", "; fi
+        if (( skipped > 0 )); then t_to part defrag_part_skipped "$skipped";   msg+="${sep}${part}"; sep=", "; fi
+        if (( failed > 0 ));  then t_to part defrag_part_failed "$failed";     msg+="${sep}${part}"; sep=", "; fi
+        if (( DEFRAG_FAIL_HIDDEN > 0 )); then t_to part defrag_hidden "$DEFRAG_FAIL_HIDDEN"; msg+=" ${part}"; fi
     fi
     if is_true "$STOPPED_BY_MONITOR"; then status=fail
     elif (( failed > 0 )); then
@@ -212,7 +216,7 @@ process_csv_rows() {
         fi
         if monitor_should_stop; then
             STOPPED_BY_MONITOR=true
-            err "Arrêt demandé par la surveillance : $(monitor_stop_reason)"
+            err "$(t err_monitor_requested_stop "$(monitor_stop_reason)")"
             break
         fi
         monitor_status_line
@@ -234,11 +238,11 @@ process_selected_rows() {
     step_begin; DEFRAG_FAIL_SHOWN=0 DEFRAG_FAIL_HIDDEN=0
     fs=$(fs_type "$target")
     for num in "$@"; do
-        if ! is_uint "$num" || (( num < 1 )); then warn "Numéro ignoré : $num"; continue; fi
+        if ! is_uint "$num" || (( num < 1 )); then warn "$(t warn_number_ignored "$num")"; continue; fi
         line=$(csv_row "$csv" "$num")
-        [[ -n "$line" ]] || { warn "Numéro hors classement : $num"; continue; }
+        [[ -n "$line" ]] || { warn "$(t warn_number_out "$num")"; continue; }
         IFS=$'\t' read -r bytes extents _h path <<< "$line"
-        monitor_should_stop && { STOPPED_BY_MONITOR=true; err "Arrêt demandé par la surveillance"; break; }
+        monitor_should_stop && { STOPPED_BY_MONITOR=true; err "$(t err_monitor_requested_stop_short)"; break; }
         defrag_file "$path" "$extents" "$bytes" "$fs" "$target"
         is_true "$STOPPED_BY_MONITOR" && break
     done
@@ -250,20 +254,21 @@ defrag_global_xfs() {
     local target="$1" dev
     dev=$(fs_source "$target")
     if is_true "$DRY_RUN"; then
-        log "[SIMULATION] xfs_fsr -t $GLOBAL_FSR_TIMEOUT_SEC -v $dev"; return 0
+        log "$(t info_global_sim "$GLOBAL_FSR_TIMEOUT_SEC" "$dev")"; return 0
     fi
-    log "xfs_fsr global sur $dev (durée max ${GLOBAL_FSR_TIMEOUT_SEC}s, Ctrl+C pour arrêter)"
-    local out rc=0
+    log "$(t info_global_start "$dev" "$GLOBAL_FSR_TIMEOUT_SEC")"
+    local out rc=0 done_n already_n
     out=$(mktemp); TMP_FILES+=("$out")
     run_watched "$out" xfs_fsr -t "$GLOBAL_FSR_TIMEOUT_SEC" -v "$dev" || rc=$?
-    out_detail "xfs_fsr global : $(printable "$(tr '\n' ' ' < "$out" | tr -s ' ' | cut -c1-300)")" DEBUG
-    log "xfs_fsr global : $(awk '/extents before/ { ok++ } /already fully/ { skip++ }
-         END { printf "%d défragmenté(s), %d déjà optimal(aux)", ok, skip }' "$out")"
+    out_detail "$(t detail_global_output "$(printable "$(tr '\n' ' ' < "$out" | tr -s ' ' | cut -c1-300)")")" DEBUG
+    read -r done_n already_n < <(awk '/extents before/ { ok++ } /already fully/ { skip++ }
+         END { print ok + 0, skip + 0 }' "$out")
+    log "$(t info_global_result "$done_n" "$already_n")"
     rm -f -- "$out"
     if is_true "$STOPPED_BY_MONITOR"; then
-        err "xfs_fsr global arrêté par la surveillance : $(monitor_stop_reason)"
+        err "$(t err_global_stopped "$(monitor_stop_reason)")"
     elif (( rc != 0 )); then
-        err "xfs_fsr global en échec (code $rc)"
+        err "$(t err_global_failed "$rc")"
     fi
     return 0
 }

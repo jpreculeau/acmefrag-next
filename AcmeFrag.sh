@@ -10,11 +10,10 @@
 
 set -Eeuo pipefail
 
-# Locale fixe : tri, nombres et troncature des noms (par caractère, pas par octet)
-# identiques sous cron, en terminal ou par sudo. C.UTF-8 si le système l'a.
-_locales=$(locale -a 2>/dev/null || true)
-if grep -qixE 'c\.utf-?8' <<< "$_locales"; then export LC_ALL=C.UTF-8; fi
-unset _locales
+# Locale : on ne force plus LC_ALL (la langue des messages se lit dans LC_ALL,
+# LC_MESSAGES, LANG : voir lib/i18n.sh). Seul le tri reste fixe (LC_COLLATE=C) ;
+# les étapes qui trient ou comptent en octets posent elles-mêmes LC_ALL=C.
+export LC_COLLATE=C
 
 readonly ACMEFRAG_VERSION="4.1.2"
 # readlink -f : fonctionne aussi via un lien symbolique (/usr/local/bin/acmefrag)
@@ -86,13 +85,16 @@ root_may_use() {
     path_trusted "$1" "$uid" "$gid" "${2:-}"
 }
 
-# Raison d'un refus de confiance, pour les messages
+# Raison d'un refus de confiance, pour le seul refus d'amorçage ci-dessous (avant
+# tout chargement : le catalogue n'est pas encore lisible, donc en français). Les
+# autres messages prennent la raison du catalogue : t untrusted_why.
 readonly UNTRUSTED_WHY="n'appartient pas à un compte de confiance (root, ou l'utilisateur sudo si AcmeFrag lui appartient), est un lien symbolique ou est modifiable par un autre compte"
 
 # Code 8, posé ici car lib/common.sh (qui reprend cette valeur) n'est pas encore chargé
 readonly EXIT_UNTRUSTED=8
 
-for _f in "$ACMEFRAG_SELF" "${ACMEFRAG_HOME}/lib/common.sh" "${ACMEFRAG_HOME}/lib/output.sh"; do
+for _f in "$ACMEFRAG_SELF" "${ACMEFRAG_HOME}/lib/common.sh" "${ACMEFRAG_HOME}/lib/i18n.sh" \
+          "${ACMEFRAG_HOME}/lib/config.sh" "${ACMEFRAG_HOME}/lib/output.sh"; do
     root_may_use "$_f" || {
         printf '   ❌ Refus : %s %s (voir README, « Sécurité »).\n' "$_f" "$UNTRUSTED_WHY" >&2
         exit "$EXIT_UNTRUSTED"
@@ -131,7 +133,7 @@ _state_resolve() {
     [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] || return 0
     home=$(timeout 10 getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6) || home=""
     if [[ "$home" != /* ]]; then
-        STATE_NOTE="dossier personnel de $SUDO_USER introuvable"
+        STATE_NOTE=$(t state_home_missing "$SUDO_USER")
         return 0
     fi
     base="${home%/}/.local/state/acmefrag"
@@ -142,7 +144,7 @@ _state_resolve() {
     else
         root_may_use "$d" parent && { STATE_DIR="$base"; return 0; }
     fi
-    STATE_NOTE="$base non utilisé : $d $UNTRUSTED_WHY"
+    STATE_NOTE=$(t state_not_used "$base" "$d" "$(t untrusted_why)")
 }
 
 # Dossier d'état système de root : /var/log/acmefrag si /var/log est sûr (sur
@@ -156,7 +158,7 @@ _state_system_dir() {
     elif root_may_use /var/lib; then STATE_DIR=/var/lib/acmefrag
     else
         STATE_DIR=""
-        STATE_FATAL="/var/log $UNTRUSTED_WHY ; /var/lib $UNTRUSTED_WHY"
+        STATE_FATAL=$(t state_fatal "$(t untrusted_why)" "$(t untrusted_why)")
     fi
 }
 
@@ -167,17 +169,17 @@ state_dir() { local STATE_DIR STATE_NOTE STATE_FATAL; _state_resolve; printf '%s
 # (<état>/reports) ; avertit d'un repli et de l'ancien dossier reports du code.
 resolve_state_paths() {
     _state_resolve
-    [[ -z "$STATE_FATAL" ]] || die "$EXIT_UNTRUSTED" "Dossier d'état refusé : $STATE_FATAL."
-    [[ -z "$STATE_NOTE" ]] || _config_warn "dossier d'état : repli sur $STATE_DIR ($STATE_NOTE)"
+    [[ -z "$STATE_FATAL" ]] || die "$EXIT_UNTRUSTED" "$(t state_refused "$STATE_FATAL")"
+    [[ -z "$STATE_NOTE" ]] || _config_warn "$(t state_fallback "$STATE_DIR" "$STATE_NOTE")"
     if [[ -z "$REPORT_DIR" && -n "$STATE_DIR" ]]; then
         REPORT_DIR="${STATE_DIR}/reports"
         CONFIG_ORIGIN[REPORT_DIR]=default
     fi
     if [[ -d "${ACMEFRAG_HOME}/reports" && "$REPORT_DIR" != "${ACMEFRAG_HOME}/reports" ]]; then
-        _config_warn "${ACMEFRAG_HOME}/reports n'est plus utilisé (rapports dans ${REPORT_DIR:-?}) ; ses anciens fichiers ne sont ni migrés ni supprimés"
+        _config_warn "$(t reports_old_unused "${ACMEFRAG_HOME}/reports" "${REPORT_DIR:-?}")"
     fi
     if [[ -n "$REPORT_DIR" && -d "$REPORT_DIR/sante" ]]; then
-        _config_warn "$REPORT_DIR/sante n'est plus lu : l'historique santé est maintenant dans ${STATE_DIR}/health (le garde-fou repart de zéro ; déplacez-y les fichiers .tsv pour le garder)"
+        _config_warn "$(t health_old_unused "$REPORT_DIR/sante" "${STATE_DIR}/health")"
     fi
     return 0
 }
@@ -196,46 +198,11 @@ lock_path() {
 # ==============================================================================
 # AIDE
 # ==============================================================================
+# Titre (avec la version) puis texte tel quel : locale/help.<langue>.txt, un écran
+# (40 lignes, 80 colonnes), même contenu en français et en anglais.
 print_help() {
-    cat <<EOF
-ACMEFRAG v${ACMEFRAG_VERSION} — Défragmenteur intelligent XFS + EXT4
-
-UTILISATION   acmefrag [DOSSIER] [OPTIONS]
-  DOSSIER : dossier à traiter ; sans argument, DEFAULT_TARGET (configuration).
-
-MODES
-  --auto           Scan + défragmentation des premiers fichiers éligibles
-                   (défaut hors terminal, ex. cron)
-  --interactive    Menu interactif (défaut dans un terminal)
-  --health         Santé du disque qui porte DOSSIER (SMART, lecture seule)
-
-OPTIONS
-  -s, --threshold N     Seuil intelligent en Mo par extent (4096 ; 0 = tout)
-  -t, --top N           Fichiers éligibles traités en mode auto (10)
-  -e, --min-extents N   Extents minimum pour traiter un fichier (2)
-  -n, --dry-run         Simule : aucune modification
-      --force-ssd       Autorise un SSD (déconseillé)
-      --force-health    Défragmente malgré une mauvaise santé (déconseillé)
-      --no-monitor      Désactive la surveillance SMART / température
-      --no-qos          Ne bride pas CPU et E/S
-      --config FICHIER  Lit ce seul fichier de configuration
-      --print-config    Affiche chaque réglage et son origine
-  -q, --quiet           Sortie réduite ;  -v, --verbose : détaillée (cumulable)
-      --no-color        Sans couleur ;  --lang fr|en : langue des messages
-      --format text|json  Format de la sortie
-  -h, --help            Cette aide ;  -V, --version : version
-
-Anciens noms français acceptés : --seuil, --sante, --force-sante, --aide.
--q et -v s'excluent (code 2). -n signifiait --top en 4.x : utilisez -t.
-
-EXEMPLES
-  acmefrag /srv/data --dry-run       voir ce qui serait fait
-  acmefrag /srv/data -s 0 -t 50 --auto
-  acmefrag /srv/data --health        santé du disque (cron)
-
-Configuration, chemins (journal, rapports, verrou), règles de sécurité et
-codes de sortie : voir le README et docs/exit-codes.md.
-EOF
+    printf '%s\n' "$(t help_title "$ACMEFRAG_VERSION")"
+    i18n_print_file help
 }
 
 # ==============================================================================
@@ -251,17 +218,28 @@ CLI_HEALTH="" CLI_FORCE_HEALTH="" CLI_CONFIG="" CLI_PRINT_CONFIG=""
 VERBOSITY=1 CLI_NO_COLOR="" OUTPUT_FORMAT=text UI_LANG=""
 
 _need_uint() {  # $1 = option, $2 = valeur
-    is_uint "${2:-}" || die "$EXIT_USAGE" "$1 attend un entier (reçu : '${2:-}')"
+    is_uint "${2:-}" || die "$EXIT_USAGE" "$(t err_need_uint "$1" "${2:-}")"
 }
 
 _need_choice() {  # $1 = option, $2 = valeur, puis les valeurs permises
     local opt="$1" val="${2:-}" c; shift 2
     for c in "$@"; do [[ "$val" == "$c" ]] && return 0; done
-    die "$EXIT_USAGE" "$opt attend l'une de ces valeurs : $* (reçu : '${val}')"
+    die "$EXIT_USAGE" "$(t err_need_choice "$opt" "$*" "$val")"
 }
 
 parse_args() {
-    local quiet="" verbose="" prev="" vt=""
+    local quiet="" verbose="" prev="" vt="" a
+    # La langue d'abord : lecture préalable de --lang (valeurs valides seulement ;
+    # la boucle ci-dessous valide pour de bon), puis chargement unique du
+    # catalogue. Toute erreur d'usage, même avant --lang sur la ligne, est ainsi
+    # dans la langue demandée.
+    for a in "$@"; do
+        [[ "${prev:-}" == --lang && ( "$a" == fr || "$a" == en ) ]] && UI_LANG="$a"
+        [[ "$a" == -- ]] && break
+        prev="$a"
+    done
+    prev=""
+    i18n_init
     while (( $# > 0 )); do
         case "$1" in
             -h|--help|--aide)   print_help; exit "$EXIT_OK" ;;
@@ -274,7 +252,7 @@ parse_args() {
             --force-health|--force-sante) CLI_FORCE_HEALTH=true ;;
             --no-monitor)       CLI_NO_MONITOR=true ;;
             --no-qos)           CLI_NO_QOS=true ;;
-            --config)           [[ -n "${2:-}" ]] || die "$EXIT_USAGE" "--config attend un fichier"
+            --config)           [[ -n "${2:-}" ]] || die "$EXIT_USAGE" "$(t err_config_needs_file)"
                                 CLI_CONFIG="$2"; shift; vt=1 ;;
             --print-config)     CLI_PRINT_CONFIG=true ;;
             -q|--quiet)         quiet=true; VERBOSITY=0 ;;
@@ -286,21 +264,21 @@ parse_args() {
             -t|--top)           _need_uint "$1" "${2:-}"; CLI_TOP="$2"; shift; vt=1 ;;
             -e|--min-extents)   _need_uint "$1" "${2:-}"; CLI_MIN_EXT="$2"; shift; vt=1 ;;
             --)                 shift; break ;;
-            -*)                 die "$EXIT_USAGE" "Option inconnue : $1 (voir --help)" ;;
+            -*)                 die "$EXIT_USAGE" "$(t err_unknown_option "$1")" ;;
             *)  # -n vaut --dry-run depuis la 5.0 : l'ancien « -n 50 » (nombre de fichiers) est devenu -t
                 if [[ "$prev" == -n ]] && is_uint "$1"; then
-                    die "$EXIT_USAGE" "« -n » signifie --dry-run ; pour limiter à $1 fichiers, utilisez -t $1"
+                    die "$EXIT_USAGE" "$(t err_n_is_dry_run "$1" "$1")"
                 fi
-                [[ -z "$CLI_TARGET" ]] || die "$EXIT_USAGE" "Un seul dossier cible accepté ($CLI_TARGET, $1)"
+                [[ -z "$CLI_TARGET" ]] || die "$EXIT_USAGE" "$(t err_one_target "$CLI_TARGET" "$1")"
                 CLI_TARGET="$1" ;;
         esac
         # la valeur d'une option n'est pas une option : elle ne compte pas comme « précédent »
         if [[ -n "$vt" ]]; then prev=""; vt=""; else prev="$1"; fi
         shift
     done
-    [[ -z "$quiet" || -z "$verbose" ]] || die "$EXIT_USAGE" "-q et -v s'excluent"
+    [[ -z "$quiet" || -z "$verbose" ]] || die "$EXIT_USAGE" "$(t err_q_v_exclusive)"
     if (( $# > 0 )); then
-        [[ -z "$CLI_TARGET" && $# -eq 1 ]] || die "$EXIT_USAGE" "Arguments en trop : $*"
+        [[ -z "$CLI_TARGET" && $# -eq 1 ]] || die "$EXIT_USAGE" "$(t err_extra_args "$*")"
         CLI_TARGET="$1"
     fi
 }
@@ -333,7 +311,7 @@ resolve_mode() {
 # se relance sous nice/ionice : xfs_fsr et e4defrag héritent du bridage.
 ensure_root() {
     (( EUID == 0 )) && return 0
-    command -v sudo >/dev/null 2>&1 || die "$EXIT_DEPENDENCY" "Droits root requis (sudo introuvable)."
+    command -v sudo >/dev/null 2>&1 || die "$EXIT_DEPENDENCY" "$(t err_need_root_no_sudo)"
     exec sudo -- "$ACMEFRAG_SELF" "$@"
 }
 
@@ -354,7 +332,7 @@ cleanup() {
     # Sortie en erreur sans verdict (refus, ERR, die) : le dire, avec le journal
     # (VERDICT_DONE évite tout doublon ; rien si le journal n'a pas été ouvert).
     if (( rc != 0 )) && [[ -z "$VERDICT_DONE" && -n "$LOG_FILE" ]]; then
-        out_verdict fail "Échec (code ${rc}). $(log_note)"
+        out_verdict fail "$(t verdict_failed_code "$rc" "$(log_note)")"
     fi
     stop_security_monitor 2>/dev/null || true
     (( ${#TMP_FILES[@]} == 0 )) || rm -f -- "${TMP_FILES[@]}"
@@ -381,7 +359,7 @@ give_reports_back() {
 # Erreur non prévue (trap ERR) : la signaler et sortir en 1, quel que soit le code
 # de la commande fautive (un 2 serait lu « usage »). $1 ligne, $2 code, $3 commande.
 on_error() {
-    err "Erreur inattendue ligne $1 (code $2) : $(printable "$3")"
+    err "$(t err_unexpected "$1" "$2" "$(printable "$3")")"
     exit "$EXIT_ERROR"
 }
 
@@ -389,7 +367,7 @@ on_error() {
 on_interrupt() {
     trap - INT TERM
     [[ -z "${CHILD_PID:-}" ]] || kill -TERM "$CHILD_PID" 2>/dev/null || true
-    out_verdict warn "Interrompu. $(log_note)"
+    out_verdict warn "$(t verdict_interrupted "$(log_note)")"
     exit "$1"
 }
 
@@ -398,14 +376,14 @@ on_interrupt() {
 # root y ouvrirait la cible.
 acquire_lock() {
     local lock old_umask
-    command -v flock >/dev/null 2>&1 || die "$EXIT_DEPENDENCY" "flock introuvable (paquet util-linux)."
+    command -v flock >/dev/null 2>&1 || die "$EXIT_DEPENDENCY" "$(t err_no_flock)"
     lock=$(lock_path)
     [[ -L "$lock" || ( -e "$lock" && ! -f "$lock" ) ]] \
-        && die "$EXIT_UNTRUSTED" "Verrou refusé (lien symbolique ou fichier spécial) : $lock"
+        && die "$EXIT_UNTRUSTED" "$(t err_lock_refused "$lock")"
     old_umask=$(umask); umask 077
-    exec {LOCK_FD}>> "$lock" || { umask "$old_umask"; die "$EXIT_ERROR" "Verrou illisible : $lock"; }
+    exec {LOCK_FD}>> "$lock" || { umask "$old_umask"; die "$EXIT_ERROR" "$(t err_lock_unreadable "$lock")"; }
     umask "$old_umask"
-    flock -n "$LOCK_FD" || die "$EXIT_LOCKED" "Une autre instance d'AcmeFrag est en cours."
+    flock -n "$LOCK_FD" || die "$EXIT_LOCKED" "$(t err_locked)"
 }
 
 # Journal persistant (<état>/acmefrag.log) : tout ce qui est affiché y est aussi
@@ -414,10 +392,10 @@ acquire_lock() {
 # en root, le fichier existant et son dossier doivent être de confiance.
 start_log() {
     local f="$1"
-    [[ -L "$f" || ( -e "$f" && ! -f "$f" ) ]] && die "$EXIT_UNTRUSTED" "Journal refusé (lien symbolique ou fichier spécial) : $f"
-    root_may_use "${f%/*}" || die "$EXIT_UNTRUSTED" "Journal refusé : ${f%/*} $UNTRUSTED_WHY."
+    [[ -L "$f" || ( -e "$f" && ! -f "$f" ) ]] && die "$EXIT_UNTRUSTED" "$(t err_log_refused_link "$f")"
+    root_may_use "${f%/*}" || die "$EXIT_UNTRUSTED" "$(t err_log_refused_untrusted "${f%/*}" "$(t untrusted_why)")"
     if [[ -e "$f" ]]; then
-        root_may_use "$f" || die "$EXIT_UNTRUSTED" "Journal refusé : $f $UNTRUSTED_WHY."
+        root_may_use "$f" || die "$EXIT_UNTRUSTED" "$(t err_log_refused_untrusted "$f" "$(t untrusted_why)")"
     fi
     log_init "$f"
 }
@@ -431,11 +409,11 @@ load_modules() {
     # lit (et contrôle leur confiance en root, code 8).
     for f in "${files[@]}"; do
         root_may_use "$f" || die "$EXIT_UNTRUSTED" \
-            "Refus : $f $UNTRUSTED_WHY (voir README, « Sécurité »)."
+            "$(t err_refused_untrusted "$f" "$(t untrusted_why)")"
     done
     # shellcheck source=config.sh
     source "${ACMEFRAG_HOME}/config.sh"
-    for m in config security_checks disk_health security_monitor scan_functions defrag_functions \
+    for m in security_checks disk_health security_monitor scan_functions defrag_functions \
              display_functions maintenance_functions; do
         # shellcheck source=/dev/null
         source "${ACMEFRAG_HOME}/lib/${m}.sh"
@@ -450,10 +428,10 @@ run_health_mode() {
     local ignored=""
     [[ -n "$CLI_DRY_RUN" ]] && ignored+=" --dry-run"
     [[ -n "$CLI_MODE" ]] && ignored+=" --$CLI_MODE"
-    [[ -z "$ignored" ]] || warn "Ignoré avec --health (lecture seule) :$ignored"
-    out_info "AcmeFrag v${ACMEFRAG_VERSION} — santé du disque — $(date '+%Y-%m-%d %H:%M:%S')"
+    [[ -z "$ignored" ]] || warn "$(t warn_health_ignored "$ignored")"
+    out_info "$(t health_banner "$ACMEFRAG_VERSION" "$(date '+%Y-%m-%d %H:%M:%S')")"
     if ! { check_directory_exists "$target" && check_not_root_fs "$target"; }; then
-        _health_unavailable "cible $target absente ou disque non monté"
+        _health_unavailable hu_target_missing "$target"
         exit "$EXIT_HEALTH_UNAVAILABLE"
     fi
     require_state_dirs
@@ -468,9 +446,8 @@ resolve_target() {
     local mode="$1" target="${CLI_TARGET:-$DEFAULT_TARGET}"
     if [[ -z "$CLI_TARGET" ]] \
        && [[ -z "$target" || ! -d "$target" || "$(fs_devno "$target")" == "$(fs_devno /)" ]]; then
-        [[ "$mode" == interactive ]] || die "$EXIT_USAGE" \
-            "Aucune cible : passez un DOSSIER ou définissez DEFAULT_TARGET dans la configuration (voir --help)"
-        [[ -n "$target" ]] && warn "Cible par défaut indisponible : $target" >&2
+        [[ "$mode" == interactive ]] || die "$EXIT_USAGE" "$(t err_no_target)"
+        [[ -n "$target" ]] && warn "$(t warn_default_target_unavailable "$target")" >&2
         target=$(prompt_target_directory) || exit "$EXIT_USAGE"
     fi
     readlink -f -- "$target" 2>/dev/null || printf '%s\n' "$target"
@@ -501,15 +478,15 @@ _make_private_dir() {
 require_state_dirs() {
     local d top
     [[ -n "${STATE_DIR:-}" && -n "${REPORT_DIR:-}" ]] \
-        || die "$EXIT_ERROR" "Dossier d'état indéterminé (HOME absent ?) : définissez XDG_STATE_HOME ou REPORT_DIR."
+        || die "$EXIT_ERROR" "$(t err_state_unknown)"
     for d in "$STATE_DIR" "$REPORT_DIR"; do
         top="$d"
         while [[ ! -e "$top" ]]; do top="${top%/*}"; top="${top:-/}"; done
         if [[ "$top" != "$d" ]]; then
-            root_may_use "$top" parent || die "$EXIT_UNTRUSTED" "Dossier refusé : $top $UNTRUSTED_WHY."
+            root_may_use "$top" parent || die "$EXIT_UNTRUSTED" "$(t err_dir_refused "$top" "$(t untrusted_why)")"
             _make_private_dir "$d"
         fi
-        root_may_use "$d" || die "$EXIT_UNTRUSTED" "Dossier refusé : $d $UNTRUSTED_WHY."
+        root_may_use "$d" || die "$EXIT_UNTRUSTED" "$(t err_dir_refused "$d" "$(t untrusted_why)")"
     done
 }
 
@@ -527,7 +504,7 @@ main() {
     config_load "$CLI_CONFIG"
     apply_cli_overrides
     resolve_state_paths
-    validate_config || die "$EXIT_USAGE" "Configuration invalide"
+    validate_config || die "$EXIT_USAGE" "$(t err_cfg_invalid)"
     if [[ -n "$CLI_PRINT_CONFIG" ]]; then config_print; exit "$EXIT_OK"; fi
 
     # Échouer tôt (avant sudo) si le mode auto n'a aucune cible ; sauf si la
@@ -535,14 +512,14 @@ main() {
     local sysconf="${ACMEFRAG_SYSTEM_CONF:-/etc/acmefrag/acmefrag.conf}"
     if [[ -z "$CLI_TARGET" && -z "$DEFAULT_TARGET" ]] && ! [[ -z "$CLI_CONFIG" && -e "$sysconf" && ! -r "$sysconf" ]] \
        && [[ -n "$CLI_HEALTH" || "$(resolve_mode)" == auto ]]; then
-        die "$EXIT_USAGE" "Aucune cible : passez un DOSSIER ou définissez DEFAULT_TARGET dans la configuration (voir --help)"
+        die "$EXIT_USAGE" "$(t err_no_target)"
     fi
     check_dependencies "${CLI_HEALTH:+health}"      # avant la relance par sudo : échouer ici, pas après le mot de passe
     ensure_root "${ORIGINAL_ARGS[@]}"
     apply_qos "${ORIGINAL_ARGS[@]}"
     [[ -n "$CLI_HEALTH" ]] && run_health_mode
 
-    local mode target csv
+    local mode target csv qos
     mode=$(resolve_mode)
     target=$(resolve_target "$mode")
 
@@ -557,17 +534,21 @@ main() {
     trap 'on_interrupt "$EXIT_TERMINATED"' TERM
     trap 'on_error "${LINENO}" "$?" "${BASH_COMMAND}"' ERR
 
-    out_info "AcmeFrag v${ACMEFRAG_VERSION} — ${mode} — $(printable "$target")$(is_true "$DRY_RUN" && echo ' — simulation')"
-    out_detail "Seuil : $( (( INTEL_THRESHOLD_MO == 0 )) && echo 'désactivé' || echo "${INTEL_THRESHOLD_MO} Mo/extent" )"
-    out_detail "Simulation : $DRY_RUN · QoS : $( [[ -n "${ACMEFRAG_QOS_APPLIED:-}" ]] && echo "nice ${QOS_NICE} + ionice -c${QOS_IO_CLASS}" || echo 'désactivée' )"
+    if is_true "$DRY_RUN"; then out_info "$(t banner_dry_run "$ACMEFRAG_VERSION" "$mode" "$(printable "$target")")"
+    else out_info "$(t banner "$ACMEFRAG_VERSION" "$mode" "$(printable "$target")")"; fi
+    if (( INTEL_THRESHOLD_MO == 0 )); then out_detail "$(t detail_threshold_off)"
+    else out_detail "$(t detail_threshold "$INTEL_THRESHOLD_MO")"; fi
+    if [[ -n "${ACMEFRAG_QOS_APPLIED:-}" ]]; then qos=$(t qos_on "$QOS_NICE" "$QOS_IO_CLASS"); else qos=$(t qos_off); fi
+    out_detail "$(t detail_dryrun_qos "$DRY_RUN" "$qos")"
 
-    local checks_rc=0
+    local checks_rc=0 step_sec
+    t_to step_sec step_security
     step_begin
     run_security_checks "$target" || checks_rc=$?
     case "$checks_rc" in
-        "$EXIT_OK")         step_end "Vérifications de sécurité" ok ;;
-        "$EXIT_DEPENDENCY") step_end "Vérifications de sécurité" fail; exit "$EXIT_DEPENDENCY" ;;   # outil du FS absent
-        *)                  step_end "Vérifications de sécurité" fail; exit "$EXIT_REFUSED" ;;
+        "$EXIT_OK")         step_end "$step_sec" ok ;;
+        "$EXIT_DEPENDENCY") step_end "$step_sec" fail; exit "$EXIT_DEPENDENCY" ;;   # outil du FS absent
+        *)                  step_end "$step_sec" fail; exit "$EXIT_REFUSED" ;;
     esac
 
     if monitor_wanted "$mode"; then
@@ -580,7 +561,7 @@ main() {
     display_eligibility_summary "$csv"
 
     if [[ "$mode" == auto ]]; then
-        out_detail "Mode automatique : ${DEFAULT_TOP_LIMIT} premiers fichiers éligibles"
+        out_detail "$(t detail_auto_mode "$DEFAULT_TOP_LIMIT")"
         process_csv_rows "$DEFAULT_TOP_LIMIT" "$DEFAULT_MIN_EXTENTS" "$csv" "$target"
     else
         run_maintenance "$target" "$csv"
@@ -590,23 +571,22 @@ main() {
     display_free_space_status "$target"
 
     if is_true "$STOPPED_BY_MONITOR"; then
-        out_error "Exécution interrompue par la surveillance (seuil critique atteint)." \
-            "Laissez le disque refroidir ou vérifiez sa santé (--health), puis relancez." "$(monitor_stop_reason)"
-        out_verdict fail "Arrêt par la surveillance. $(log_note)"
+        out_error "$(t err_monitor_stop)" "$(t todo_monitor_stop)" "$(monitor_stop_reason)"
+        out_verdict fail "$(t verdict_monitor_stop "$(log_note)")"
         exit "$EXIT_MONITOR_STOP"
     fi
     local rc=0
     session_exit_code || rc=$?
     if (( rc == EXIT_OK )); then
         if is_true "$DRY_RUN"; then
-            out_verdict ok "Terminé (simulation) : ${STAT_SIMULATED} simulé(s), ${STAT_SKIPPED} ignoré(s), ${STAT_FAILED} échec(s). $(log_note)"
+            out_verdict ok "$(t verdict_done_dry "$STAT_SIMULATED" "$STAT_SKIPPED" "$STAT_FAILED" "$(log_note)")"
         else
-            out_verdict ok "Terminé : ${STAT_OK} défragmenté(s), ${STAT_ALREADY} sans gain, ${STAT_SKIPPED} ignoré(s), ${STAT_FAILED} échec(s). $(log_note)"
+            out_verdict ok "$(t verdict_done "$STAT_OK" "$STAT_ALREADY" "$STAT_SKIPPED" "$STAT_FAILED" "$(log_note)")"
         fi
     elif (( rc == EXIT_PARTIAL )); then
-        out_verdict warn "Terminé avec échecs : ${STAT_OK} défragmenté(s), ${STAT_ALREADY} sans gain, ${STAT_SIMULATED} simulé(s), ${STAT_FAILED} échec(s). $(log_note)"
+        out_verdict warn "$(t verdict_partial "$STAT_OK" "$STAT_ALREADY" "$STAT_SIMULATED" "$STAT_FAILED" "$(log_note)")"
     else
-        out_verdict fail "Échec : ${STAT_FAILED} fichier(s) en échec, aucun traité. $(log_note)"
+        out_verdict fail "$(t verdict_failed "$STAT_FAILED" "$(log_note)")"
     fi
     exit "$rc"
 }

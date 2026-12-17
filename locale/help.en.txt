@@ -1,0 +1,36 @@
+
+USAGE         acmefrag [DIRECTORY] [OPTIONS]
+  DIRECTORY: directory to process; without one, DEFAULT_TARGET (configuration).
+
+MODES
+  --auto           Scan + defragment the first eligible files
+                   (default without a terminal, e.g. cron)
+  --interactive    Interactive menu (default in a terminal)
+  --health         Health of the disk holding DIRECTORY (SMART, read-only)
+
+OPTIONS
+  -s, --threshold N     Smart threshold in MB per extent (4096; 0 = everything)
+  -t, --top N           Eligible files processed in auto mode (10)
+  -e, --min-extents N   Minimum extents to process a file (2)
+  -n, --dry-run         Simulate: change nothing
+      --force-ssd       Allow an SSD (not recommended)
+      --force-health    Defragment despite poor health (not recommended)
+      --no-monitor      Disable the SMART / temperature monitor
+      --no-qos          Do not throttle CPU and I/O
+      --config FILE     Read this one configuration file only
+      --print-config    Show every setting and where it comes from
+  -q, --quiet           Reduced output;  -v, --verbose: detailed (repeatable)
+      --no-color        No colour;  --lang fr|en: message language
+      --format text|json  Output format
+  -h, --help            This help;  -V, --version: version
+
+Former French names still accepted: --seuil, --sante, --force-sante, --aide.
+-q and -v are mutually exclusive (exit 2). -n meant --top in 4.x: use -t.
+
+EXAMPLES
+  acmefrag /srv/data --dry-run       see what would be done
+  acmefrag /srv/data -s 0 -t 50 --auto
+  acmefrag /srv/data --health        disk health (cron)
+
+Configuration, paths (log, reports, lock), safety rules and exit codes:
+see the README and docs/exit-codes.md.

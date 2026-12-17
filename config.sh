@@ -113,33 +113,33 @@ validate_config() {
                MONITOR_INTERVAL_SEC SMART_BAD_SECTOR_THRESHOLD SMART_BAD_SECTOR_DRIFT_THRESHOLD \
                DISK_TEMP_THRESHOLD_C SYSTEM_TEMP_THRESHOLD_C SMART_TEMP_ALERT_C SMART_GUARD_DAYS; do
         if ! is_uint "${!var}"; then
-            err "$var doit être un entier positif (valeur : '${!var}')"
+            err "$(t err_cfg_uint "$var" "${!var}")"
             errors=$((errors + 1))
         fi
     done
     if is_uint "$DEFAULT_MIN_EXTENTS" && (( DEFAULT_MIN_EXTENTS < 2 )); then
-        err "DEFAULT_MIN_EXTENTS doit être >= 2"; errors=$((errors + 1))
+        err "$(t err_cfg_min DEFAULT_MIN_EXTENTS 2)"; errors=$((errors + 1))
     fi
     if is_uint "$DEFAULT_TOP_LIMIT" && (( DEFAULT_TOP_LIMIT < 1 )); then
-        err "DEFAULT_TOP_LIMIT doit être >= 1"; errors=$((errors + 1))
+        err "$(t err_cfg_min DEFAULT_TOP_LIMIT 1)"; errors=$((errors + 1))
     fi
     if is_uint "$MONITOR_INTERVAL_SEC" && (( MONITOR_INTERVAL_SEC < 1 )); then
-        err "MONITOR_INTERVAL_SEC doit être >= 1"; errors=$((errors + 1))
+        err "$(t err_cfg_min MONITOR_INTERVAL_SEC 1)"; errors=$((errors + 1))
     fi
     if is_uint "$SMART_GUARD_DAYS" && (( SMART_GUARD_DAYS < 1 || SMART_GUARD_DAYS > 3650 )); then
-        err "SMART_GUARD_DAYS doit être entre 1 et 3650"; errors=$((errors + 1))
+        err "$(t err_cfg_range SMART_GUARD_DAYS 1 3650)"; errors=$((errors + 1))
     fi
     if is_uint "$QOS_IO_CLASS" && (( QOS_IO_CLASS < 1 || QOS_IO_CLASS > 3 )); then
-        err "QOS_IO_CLASS doit valoir 1, 2 ou 3"; errors=$((errors + 1))
+        err "$(t err_cfg_io_class QOS_IO_CLASS)"; errors=$((errors + 1))
     fi
     [[ "$REPORT_DIR" == / ]] || REPORT_DIR="${REPORT_DIR%/}"
     if [[ -n "$REPORT_DIR" && "$REPORT_DIR" != /* ]]; then
-        err "REPORT_DIR doit être un chemin absolu (valeur : '$REPORT_DIR')"; errors=$((errors + 1))
+        err "$(t err_cfg_report_dir "$REPORT_DIR")"; errors=$((errors + 1))
     fi
     for var in ALLOW_ROOT_FS ALLOW_SSD_DEFRAG QOS_ENABLE MONITOR_ENABLE AUTO_STOP_ON_ALERT DRY_RUN FORCE_SSD FORCE_HEALTH; do
         case "${!var,,}" in
             true|false) printf -v "$var" '%s' "${!var,,}" ;;
-            *) err "$var doit valoir true ou false (valeur : '${!var}')"; errors=$((errors + 1)) ;;
+            *) err "$(t err_cfg_bool_value "$var" "${!var}")"; errors=$((errors + 1)) ;;
         esac
     done
     (( errors == 0 ))

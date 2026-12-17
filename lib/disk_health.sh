@@ -16,14 +16,7 @@ readonly HEALTH_ATTRS=(1 5 9 187 188 194 196 197 198 199)
 readonly HEALTH_COLS=(bilan "${HEALTH_ATTRS[@]}" ata)
 # Toute hausse de ces colonnes est une alerte
 readonly HEALTH_RISE_ALERT=(5 196 197 198 199 ata)
-declare -grA HEALTH_LABELS=(   # -g : fichier sourcé depuis une fonction
-    [1]="Erreurs de lecture brutes (1)"     [5]="Secteurs réalloués (5)"
-    [9]="Heures de fonctionnement (9)"      [187]="Erreurs non corrigées (187)"
-    [188]="Commandes expirées (188)"        [194]="Température °C (194, à défaut 190)"
-    [196]="Événements de réallocation (196)" [197]="Secteurs en attente (197)"
-    [198]="Secteurs non corrigibles (198)"  [199]="Erreurs CRC, câble ou boîtier (199)"
-    [ata]="Erreurs ATA journalisées"
-)
+# Les libellés des colonnes sont dans le catalogue : clés hl_1, hl_5, … hl_ata.
 
 HEALTH_ALERTS=()
 
@@ -140,23 +133,46 @@ _health_record() {
     exec {fd}>&-
 }
 
-_health_alert() { HEALTH_ALERTS+=("$1"); warn "ALERTE : $1"; }
+# Texte d'une alerte, dans la langue de l'affichage (t_to) ou en français (t_fr_to).
+# $1 = t_to|t_fr_to, $2 = variable, $3 = genre, puis ses arguments :
+#   verdict PRÉCÉDENT ACTUEL | rise COLONNE AVANT APRÈS | temp VALEUR SEUIL
+_health_alert_text() {
+    local tt="$1" var="$2" kind="$3" lab first; shift 3
+    case "$kind" in
+        verdict) first="${1:-}"
+                 [[ -n "$first" ]] || "$tt" first health_first
+                 "$tt" "$var" health_change "$first" "$2" ;;
+        rise)    "$tt" lab "hl_$1"; "$tt" "$var" fmt_delta "$lab" "$2" "$3" ;;
+        temp)    "$tt" "$var" health_temp_alert "$1" "$2" ;;
+    esac
+}
+
+# Signale une alerte : affichée dans la langue de l'utilisateur, mais gardée en
+# français dans HEALTH_ALERTS, qui alimente la ligne « BILAN SANTÉ : » (contrat
+# lu par des enveloppes externes : identique dans les deux langues).
+_health_alert() {
+    local ui fr
+    _health_alert_text t_to ui "$@"; _health_alert_text t_fr_to fr "$@"
+    HEALTH_ALERTS+=("$fr")
+    warn "$(t warn_alert "$ui")"
+}
 
 # Affiche l'évolution entre l'état précédent $1 (vide : première mesure) et
 # l'état actuel $2 ; remplit HEALTH_ALERTS.
 _health_compare() {
     local -a p=() c=()
-    local i key a b rise
+    local i key a b rise lab
     HEALTH_ALERTS=()
     IFS=$'\t' read -ra c <<< "$2"
     [[ -n "$1" ]] && IFS=$'\t' read -ra p <<< "$1"
     case "${c[0]}" in
-        PASSED) out_mark ok "Bilan SMART : PASSED${p[0]:+ (précédent : ${p[0]})}" ;;
-        NA)     warn "Bilan SMART indisponible" ;;
+        PASSED) if [[ -n "${p[0]:-}" ]]; then out_mark ok "$(t health_passed_prev "${p[0]}")"
+                else out_mark ok "$(t health_passed)"; fi ;;
+        NA)     warn "$(t health_na)" ;;
         *)  if [[ "${p[0]:-}" == "${c[0]}" ]]; then
-                warn "Bilan SMART : ${c[0]} (connu, déjà signalé)"
+                warn "$(t health_known "${c[0]}")"
             else
-                _health_alert "Bilan SMART : ${p[0]:-première mesure} → ${c[0]}"
+                _health_alert verdict "${p[0]:-}" "${c[0]}"
             fi ;;
     esac
     for (( i = 1; i < ${#HEALTH_COLS[@]}; i++ )); do
@@ -165,24 +181,30 @@ _health_compare() {
         if is_uint "$a" && is_uint "$b" && (( 10#$b > 10#$a )) && [[ " ${HEALTH_RISE_ALERT[*]} " == *" $key "* ]]; then
             rise=true
         fi
+        t_to lab "hl_$key"
         if $rise; then
-            _health_alert "${HEALTH_LABELS[$key]} : $a → $b"
+            _health_alert rise "$key" "$a" "$b"
         elif [[ "$a" != NA && "$a" != "$b" ]]; then
-            log "   ${HEALTH_LABELS[$key]} : $a → $b"
+            log "   $(t fmt_delta "$lab" "$a" "$b")"
         else
-            log "   ${HEALTH_LABELS[$key]} : $b"
+            log "   $(t fmt_value "$lab" "$b")"
         fi
     done
     i=$(_col 194)
     if is_uint "${c[$i]:-}" && (( 10#${c[$i]} > SMART_TEMP_ALERT_C )); then
-        _health_alert "Température ${c[$i]} °C au-dessus du seuil (${SMART_TEMP_ALERT_C} °C)"
+        _health_alert temp "${c[$i]}" "$SMART_TEMP_ALERT_C"
     fi
     return 0
 }
 
+# Mesure impossible : $1 = clé du motif, puis ses arguments. Le motif est affiché
+# dans la langue de l'utilisateur ; la ligne « BILAN SANTÉ : » est toujours en français.
 _health_unavailable() {
-    warn "$1"
-    out_final "BILAN SANTÉ : mesure impossible : $1"
+    local ui fr line
+    t_to ui "$@"; t_fr_to fr "$@"
+    warn "$ui"
+    t_fr_to line bilan_unavailable "$fr"
+    out_final "$line"
     return "$EXIT_HEALTH_UNAVAILABLE"
 }
 
@@ -190,35 +212,37 @@ _health_unavailable() {
 # précédente et l'ajoute à l'historique. Termine par une ligne « BILAN SANTÉ : ».
 # Retour : 0, EXIT_HEALTH_ALERT ou EXIT_HEALTH_UNAVAILABLE.
 run_health_check() {
-    local dev rec rc=0 serial state file written=true
+    local dev rec rc=0 serial state file written=true msg
     dev=$(disk_device "$1")
-    title "Santé du disque ${dev} (SMART, lecture seule)"
+    title "$(t title_health "$dev")"
     rec=$(_health_read "$dev" -n standby) || rc=$?
     case "$rc" in
         0) ;;
-        2) _health_unavailable "$dev en veille : mesure reportée (disque non réveillé)"; return ;;
-        *) _health_unavailable "SMART indisponible sur $dev (smartmontools absent ou boîtier externe non supporté)"; return ;;
+        2) _health_unavailable hu_standby "$dev"; return ;;
+        *) _health_unavailable smart_unavailable "$dev"; return ;;
     esac
     serial="${rec%%$'\t'*}" state="${rec#*$'\t'}"
     if [[ "$serial" == NA ]]; then
         # Sans numéro de série, deux disques partageraient un historique : pas de comparaison
-        warn "Numéro de série illisible : mesure sans historique"
+        warn "$(t warn_serial_unreadable)"
         _health_compare "" "$state"
     else
         file=$(_health_file "$serial")
-        _health_path_safe "$file" || { _health_unavailable "Historique refusé (lien symbolique) : $file"; return; }
-        log "   N° de série : $serial · historique : $file"
+        _health_path_safe "$file" || { _health_unavailable hu_history_link "$file"; return; }
+        log "   $(t info_serial "$serial" "$file")"
         _health_compare "$(_health_last "$file")" "$state"
         _health_record "$file" "$state" || written=false
     fi
     if (( ${#HEALTH_ALERTS[@]} > 0 )); then
-        $written || warn "Historique non écrit : $file"
+        $written || warn "$(t warn_history_not_written "$file")"
         local msg; printf -v msg '%s ; ' "${HEALTH_ALERTS[@]}"
-        out_final "BILAN SANTÉ : ${msg% ; }"
+        t_fr_to msg bilan_alerts "${msg% ; }"
+        out_final "$msg"
         return "$EXIT_HEALTH_ALERT"
     fi
-    $written || { _health_unavailable "historique non inscriptible : $file"; return; }
-    out_final "BILAN SANTÉ : aucune nouvelle dégradation (bilan ${state%%$'\t'*})"
+    $written || { _health_unavailable hu_history_unwritable "$file"; return; }
+    t_fr_to msg bilan_ok "${state%%$'\t'*}"
+    out_final "$msg"
 }
 
 # Premier bilan autre que PASSED de l'historique $1, "date<TAB>bilan" (vide si
@@ -234,22 +258,24 @@ _health_past_failure() {
 # $3 = premier bilan non PASSED de l'historique ("date<TAB>bilan", vide si aucun).
 _health_refusal() {
     local -a p=() c=() r=()
-    local re pe
+    local re pe one
     re=$(_col 5) pe=$(_col 197)
     IFS=$'\t' read -ra c <<< "$2"
     [[ -n "$1" ]] && IFS=$'\t' read -ra p <<< "$1"
     # Tout bilan autre que PASSED (FAILED, « IMPENDING FAILURE » en SAS…) bloque
     if [[ "${c[0]}" != PASSED && "${c[0]}" != NA ]]; then
-        r+=("bilan SMART ${c[0]}")
+        t_to one hr_verdict "${c[0]}"; r+=("$one")
     elif [[ -n "${3:-}" ]]; then                      # bilan redevenu PASSED : non fiable
-        r+=("bilan SMART ${3#*$'\t'} enregistré le ${3%%T*}")
+        t_to one hr_past "${3#*$'\t'}" "${3%%T*}"; r+=("$one")
     fi
-    is_uint "${c[$pe]:-}" && (( 10#${c[$pe]} > 0 )) && r+=("${c[$pe]} secteur(s) en attente")
+    if is_uint "${c[$pe]:-}" && (( 10#${c[$pe]} > 0 )); then t_to one hr_pending "${c[$pe]}"; r+=("$one"); fi
     # Même seuil absolu que la surveillance (SMART_BAD_SECTOR_THRESHOLD)
-    is_uint "${c[$re]:-}" && (( SMART_BAD_SECTOR_THRESHOLD > 0 && 10#${c[$re]} >= SMART_BAD_SECTOR_THRESHOLD )) \
-        && r+=("${c[$re]} secteurs réalloués (seuil ${SMART_BAD_SECTOR_THRESHOLD})")
-    is_uint "${p[$re]:-}" && is_uint "${c[$re]:-}" && (( 10#${c[$re]} > 10#${p[$re]} )) \
-        && r+=("secteurs réalloués ${p[$re]} → ${c[$re]} (${SMART_GUARD_DAYS} derniers jours)")
+    if is_uint "${c[$re]:-}" && (( SMART_BAD_SECTOR_THRESHOLD > 0 && 10#${c[$re]} >= SMART_BAD_SECTOR_THRESHOLD )); then
+        t_to one hr_realloc "${c[$re]}" "$SMART_BAD_SECTOR_THRESHOLD"; r+=("$one")
+    fi
+    if is_uint "${p[$re]:-}" && is_uint "${c[$re]:-}" && (( 10#${c[$re]} > 10#${p[$re]} )); then
+        t_to one hr_rise "${p[$re]}" "${c[$re]}" "$SMART_GUARD_DAYS"; r+=("$one")
+    fi
     (( ${#r[@]} > 0 )) || return 0
     local msg; printf -v msg '%s, ' "${r[@]}"
     printf '%s\n' "${msg%, }"
@@ -265,10 +291,10 @@ check_disk_health() {
     is_true "$DRY_RUN" && opts=(-n standby)
     rec=$(_health_read "$dev" "${opts[@]}") || rc=$?
     if (( rc == 2 )); then
-        warn "$dev en veille : santé non vérifiée (simulation, disque non réveillé)"
+        warn "$(t warn_standby_unchecked "$dev")"
         return 0
     elif (( rc != 0 )); then
-        warn "Santé SMART de $dev non vérifiable : poursuite"
+        warn "$(t warn_smart_unverifiable "$dev")"
         return 0
     fi
     local serial="${rec%%$'\t'*}" ref="" past="" file
@@ -282,13 +308,13 @@ check_disk_health() {
     IFS=$'\t' read -ra c <<< "${rec#*$'\t'}"
     if [[ -z "$reason" ]]; then
         # Les valeurs, pas seulement un verdict : un ✓ doit pouvoir être vérifié d'un coup d'œil
-        ok "Santé SMART de $dev : bilan ${c[0]}, réalloués ${c[$(_col 5)]:-NA}, en attente ${c[$(_col 197)]:-NA}, erreurs ATA ${c[$(_col ata)]:-NA} (sous les seuils)"
+        ok "$(t ok_health "$dev" "${c[0]}" "${c[$(_col 5)]:-NA}" "${c[$(_col 197)]:-NA}" "${c[$(_col ata)]:-NA}")"
     elif is_true "$DRY_RUN"; then
-        out_alert "Disque en mauvaise santé ($reason) : simulation seulement, poursuite"
+        out_alert "$(t alert_bad_health_dry "$reason")"
     elif is_true "$FORCE_HEALTH"; then
-        out_alert "Disque en mauvaise santé ($reason) : forcé par --force-health"
+        out_alert "$(t alert_bad_health_forced "$reason")"
     else
-        err "Défragmentation refusée : $reason" "Sauvegardez ce disque plutôt que d'y écrire massivement (--force-health pour passer outre)." "disque en mauvaise santé"
+        err "$(t err_defrag_refused "$reason")" "$(t todo_defrag_refused)" "$(t why_defrag_refused)"
         return 1
     fi
     return 0

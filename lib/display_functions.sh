@@ -11,24 +11,27 @@
 # toujours (menu interactif : l'utilisateur l'a demandé).
 display_top() {
     local csv="$1" limit="${2:-10}" bytes extents human path flag rank=0 emit=out_detail name line
+    local c_rank c_ext c_size c_elig c_name f_yes f_no
     [[ "${3:-}" == show ]] && emit=out_info
-    "$emit" "TOP ${limit} DES FICHIERS LES PLUS FRAGMENTÉS (extents, puis taille)"
+    "$emit" "$(t top_title "$limit")"
     if (( INTEL_THRESHOLD_MO > 0 )); then
-        "$emit" "NON* = extent moyen >= ${INTEL_THRESHOLD_MO} Mo : ignoré (-s 0 pour tout traiter)"
+        "$emit" "$(t top_note "$INTEL_THRESHOLD_MO")"
     fi
-    printf -v line '%-4s| %-8s | %-7s | %-9s | %s' "N°" "EXTENTS" "TAILLE" "TRAITABLE" "NOM DU FICHIER"
+    t_to c_rank top_col_rank; t_to c_ext top_col_extents; t_to c_size top_col_size
+    t_to c_elig top_col_eligible; t_to c_name top_col_name; t_to f_yes top_yes; t_to f_no top_no
+    printf -v line '%-4s| %-8s | %-7s | %-9s | %s' "$c_rank" "$c_ext" "$c_size" "$c_elig" "$c_name"
     "$emit" "$line"
     "$emit" "-----|----------|---------|-----------|---------------"
     while IFS=$'\t' read -r bytes extents human path; do
         [[ "$extents" == Extents ]] && continue        # en-tête
         (( rank >= limit )) && break
         rank=$((rank + 1))
-        if is_eligible "$bytes" "$extents"; then flag="OUI"; else flag="NON*"; fi
+        if is_eligible "$bytes" "$extents"; then flag="$f_yes"; else flag="$f_no"; fi
         printable_to name "${path##*/}"
         printf -v line '%-3s | %-8s | %-7s | %-9s | %s' "$rank" "$extents" "$human" "$flag" "$name"
         "$emit" "$line"
     done < "$csv"
-    if (( rank == 0 )); then "$emit" "Aucun fichier fragmenté"; fi
+    if (( rank == 0 )); then "$emit" "$(t top_none)"; fi
     return 0
 }
 
@@ -44,12 +47,12 @@ display_eligibility_summary() {
         is_eligible "$bytes" "$extents" && eligible=$((eligible + 1))
     done < "$csv"
     if (( INTEL_THRESHOLD_MO == 0 )); then
-        out_info "Fichiers éligibles : $eligible / $total (filtre intelligent désactivé)"
+        out_info "$(t elig_off "$eligible" "$total")"
     else
-        out_info "Fichiers éligibles : $eligible / $total (seuil ${INTEL_THRESHOLD_MO} Mo/extent)"
-        (( total > eligible )) && out_detail "Les $((total - eligible)) autres sont déjà assez contigus."
+        out_info "$(t elig_on "$eligible" "$total" "$INTEL_THRESHOLD_MO")"
+        (( total > eligible )) && out_detail "$(t elig_others "$((total - eligible))")"
     fi
-    (( total > 0 )) && out_detail "Espace des fichiers fragmentés : $(human_size "$space") (compté une fois par inode)"
+    (( total > 0 )) && out_detail "$(t elig_space "$(human_size "$space")")"
     return 0
 }
 
@@ -79,33 +82,32 @@ _avg_free_extent_mo() {
 # État de santé de l'espace libre (même critère pour XFS et EXT4) : une ligne
 # d'étape, avec l'occupation et la taille moyenne des zones libres.
 display_free_space_status() {
-    local target="$1" avg pct msg status=ok
+    local target="$1" avg pct msg status=ok src
     step_begin
-    out_title "État de santé de l'espace libre ($(fs_type "$target"))"
+    out_title "$(t title_free "$(fs_type "$target")")"
     pct=$(df --output=pcent "$target" | tail -n1 | tr -dc '0-9')
-    msg="Espace libre : ${pct}% occupé sur $(fs_source "$target")"
+    src=$(fs_source "$target")
     if avg=$(_avg_free_extent_mo "$target"); then
-        msg+=", zones libres ~ ${avg} Mo"
-        if   (( avg > 500 )); then msg+=" : excellent (sain et continu)"
-        elif (( avg > 100 )); then msg+=" : correct (légèrement morcelé)"; status=warn
-        else msg+=" : critique (très haché, la défragmentation échouera souvent)"; status=warn
+        if   (( avg > 500 )); then t_to msg free_line_excellent "$pct" "$src" "$avg"
+        elif (( avg > 100 )); then t_to msg free_line_ok "$pct" "$src" "$avg"; status=warn
+        else t_to msg free_line_bad "$pct" "$src" "$avg"; status=warn
         fi
     else
-        msg+=" : analyse des zones libres indisponible (xfs_db / e2freefrag absent ou illisible)"; status=warn
+        t_to msg free_line_unknown "$pct" "$src"; status=warn
     fi
     if is_uint "$pct" && (( pct > 90 )); then
-        warn "Disque rempli à plus de 90 % : xfs_fsr/e4defrag manqueront de place contiguë."
+        warn "$(t warn_disk_full)"
     fi
     step_end "$msg" "$status"
 }
 
 display_session_summary() {
-    out_title "RÉSUMÉ DE LA SESSION"
-    out_detail "[OK]       Défragmentés          : $STAT_OK"
-    out_detail "[DÉJÀ-OK]  Sans gain possible    : $STAT_ALREADY"
-    out_detail "[IGNORÉ]   Filtre / récent / etc. : $STAT_SKIPPED"
-    out_detail "[ÉCHEC]    Échecs                : $STAT_FAILED"
-    out_detail "[LIENS]    Noms ignorés (inode)  : $SCAN_LINKS_SKIPPED"
-    is_true "$DRY_RUN" && out_detail "[SIMULÉ]   Simulation            : $STAT_SIMULATED"
+    out_title "$(t title_summary)"
+    out_detail "$(t sum_ok "$STAT_OK")"
+    out_detail "$(t sum_already "$STAT_ALREADY")"
+    out_detail "$(t sum_skipped "$STAT_SKIPPED")"
+    out_detail "$(t sum_failed "$STAT_FAILED")"
+    out_detail "$(t sum_links "$SCAN_LINKS_SKIPPED")"
+    is_true "$DRY_RUN" && out_detail "$(t sum_simulated "$STAT_SIMULATED")"
     return 0
 }

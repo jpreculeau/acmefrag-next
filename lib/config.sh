@@ -83,16 +83,23 @@ _config_in_list() {  # $1 = key, rest = list
 }
 
 # EN: Store VALUE into whitelisted KEY. Booleans are normalized; $4 is the
-#     place shown in error messages (file:line, or the variable name).
+#     place shown in error messages: "file:line", "cli", or "env:VARIABLE" (the
+#     words are built only on the error path).
 # FR: Range VALEUR dans la clé KEY de la liste blanche. Les booléens sont
-#     normalisés ; $4 = lieu cité dans le message d'erreur.
+#     normalisés ; $4 = lieu cité dans le message d'erreur : « fichier:ligne »,
+#     « cli » ou « env:VARIABLE » (les mots ne sont construits que sur le chemin d'erreur).
 _config_assign() {  # key value origin where
-    local key="$1" value="$2" origin="$3" where="$4"
+    local key="$1" value="$2" origin="$3" where="$4" w
     if _config_in_list "$key" "${CONFIG_BOOL_KEYS[@]}"; then
         case "${value,,}" in
             true|yes|1)  value=true ;;
             false|no|0)  value=false ;;
-            *) err "$where : $key doit valoir true, false, yes, no, 1 ou 0 (valeur : '$value')"
+            *) case "$where" in
+                   cli)   w=$(t where_cli) ;;
+                   env:*) w=$(t where_env "${where#env:}") ;;
+                   *)     w="$where" ;;
+               esac
+               err "$(t err_cfg_bool "$w" "$key" "$value")"
                exit "$EXIT_USAGE" ;;
         esac
     fi
@@ -110,19 +117,19 @@ _config_assign() {  # key value origin where
 # EN: Read one file (must exist). Root only reads trusted files (exit 8).
 # FR: Lit un fichier (existant). En root, fichier non fiable : code 8.
 _config_read_file() {  # file origin
-    local file="$1" origin="$2" line lineno=0 rc
+    local file="$1" origin="$2" line lineno=0 rc fname="$1"
     if is_root && ! root_may_use "$file"; then
-        die "$EXIT_UNTRUSTED" "Refus : $file $UNTRUSTED_WHY (voir README, « Sécurité »)."
+        die "$EXIT_UNTRUSTED" "$(t err_refused_untrusted "$file" "$(t untrusted_why)")"
     fi
     while IFS= read -r line || [[ -n "$line" ]]; do
         lineno=$((lineno + 1))
         rc=0; kv_parse_line "$line" || rc=$?
         case "$rc" in
             1) continue ;;
-            2) _config_warn "$file:$lineno : ligne ignorée (attendu CLE=valeur)"; continue ;;
+            2) _config_warn "$(t warn_cfg_bad_line "$fname" "$lineno")"; continue ;;
         esac
         if ! _config_is_key "$KV_KEY"; then
-            _config_warn "$file:$lineno : clé inconnue ignorée : $KV_KEY"
+            _config_warn "$(t warn_cfg_unknown_key "$fname" "$lineno" "$KV_KEY")"
             continue
         fi
         _config_assign "$KV_KEY" "$KV_VALUE" "$origin" "$file:$lineno"
@@ -159,7 +166,7 @@ config_load() {
 
     if [[ -n "$flag_file" ]]; then
         [[ -f "$flag_file" && -r "$flag_file" ]] \
-            || die "$EXIT_USAGE" "Fichier de configuration introuvable ou illisible : $flag_file"
+            || die "$EXIT_USAGE" "$(t err_cfg_missing "$flag_file")"
         _config_read_file "$flag_file" --config
     else
         f="${ACMEFRAG_SYSTEM_CONF:-/etc/acmefrag/acmefrag.conf}"
@@ -173,7 +180,7 @@ config_load() {
             # FR: en root, un fichier utilisateur non fiable est ignoré, jamais
             #     approuvé ; /etc et --config gardent le code 8.
             if is_root && ! root_may_use "$userconf"; then
-                _config_warn "$userconf ignoré : il appartient à un autre compte que root (ou est un lien, ou modifiable par un autre compte)"
+                _config_warn "$(t warn_cfg_user_untrusted "$userconf")"
             else
                 _config_read_file "$userconf" user
             fi
@@ -182,18 +189,18 @@ config_load() {
 
     for key in "${CONFIG_KEYS[@]}"; do
         var="ACMEFRAG_${key}"
-        [[ -v "$var" ]] && _config_assign "$key" "${!var}" env "variable $var"
+        [[ -v "$var" ]] && _config_assign "$key" "${!var}" env "env:$var"
     done
 
     # Former sourced file: never read any more / Ancien fichier sourcé : plus lu
     if [[ -e "${ACMEFRAG_HOME}/local.conf" ]]; then
-        _config_warn "${ACMEFRAG_HOME}/local.conf n'est plus lu : déplacez ses réglages (lignes CLE=valeur) dans ${userconf:-$(config_user_file)}"
+        _config_warn "$(t warn_cfg_localconf "${ACMEFRAG_HOME}/local.conf" "${userconf:-$(config_user_file)}")"
     fi
     return 0
 }
 
 # CLI layer: set KEY to VALUE with origin "cli". / Couche CLI.
-config_set_cli() { _config_assign "$1" "$2" cli "option de la ligne de commande"; }
+config_set_cli() { _config_assign "$1" "$2" cli cli; }
 
 # One line per key: KEY=value  # origin (lists: space-separated)
 # Une ligne par clé : CLE=valeur  # origine (listes : séparées par des espaces)

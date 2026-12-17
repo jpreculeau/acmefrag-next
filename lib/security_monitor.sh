@@ -63,7 +63,7 @@ _monitor_loop() {
         mv -f "$MONITOR_DIR/status.tmp" "$MONITOR_DIR/status"
         if [[ -n "$alerts" ]]; then
             # Une seule ligne courte, ajoutée au journal (la rotation reste au processus principal)
-            [[ "$alerts" == "$last_alerts" ]] || log_write WARN "surveillance : alertes ${alerts}"
+            [[ "$alerts" == "$last_alerts" ]] || log_write WARN "$(t log_monitor_alerts "$alerts")"
             is_true "$AUTO_STOP_ON_ALERT" && printf '%s\n' "$alerts" > "$MONITOR_DIR/stop"
         fi
         last_alerts="$alerts"
@@ -84,12 +84,12 @@ start_security_monitor() {
     if args=$(smart_args "$dev"); then
         smart=true
     else
-        warn "SMART indisponible sur $dev (smartmontools absent ou boîtier externe non supporté)"
+        warn "$(t smart_unavailable "$dev")"
     fi
     MONITOR_DIR=$(mktemp -d "${TMPDIR:-/tmp}/acmefrag.XXXXXX")
     _monitor_loop "$dev" "$args" "$smart" "$$" &
     MONITOR_PID=$!
-    ok "Surveillance active sur $dev (relevé toutes les ${MONITOR_INTERVAL_SEC}s)"
+    ok "$(t ok_monitor_started "$dev" "$MONITOR_INTERVAL_SEC")"
 }
 
 stop_security_monitor() {
@@ -123,6 +123,6 @@ monitor_status_line() {
     done < "$MONITOR_DIR/status"
     is_uint "$dt" && dt="${dt}°C"
     is_uint "$st" && st="${st}°C"
-    line="surveillance : bad_sectors=${bad} bad_drift=+${drift} disk_temp=${dt} system_temp=${st} alerts=${alerts}"
+    line=$(t monitor_status "$bad" "$drift" "$dt" "$st" "$alerts")
     if [[ "$alerts" == none ]]; then out_detail "$line"; else out_warn "$line"; fi
 }

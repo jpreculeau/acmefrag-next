@@ -747,7 +747,7 @@ check "surveillance inutile en simulation automatique" not eval 'DRY_RUN=true MO
 check "surveillance active en simulation interactive (dry-run désactivable)" eval 'DRY_RUN=true MONITOR_ENABLE=true monitor_wanted interactive'
 check "surveillance active hors simulation" eval 'DRY_RUN=false MONITOR_ENABLE=true monitor_wanted auto'
 check "surveillance désactivée par --no-monitor" not eval 'DRY_RUN=false MONITOR_ENABLE=false monitor_wanted auto'
-check "locale UTF-8 imposée (troncature des noms par caractères)" bash -c "LC_ALL=C; source '$ROOT/AcmeFrag.sh'; [[ \$LC_ALL == C.UTF-8 ]]"
+check "locale : LC_ALL de l'appelant conservé (détection de la langue), LC_COLLATE=C" bash -c "LC_ALL=fr_FR.UTF-8; source '$ROOT/AcmeFrag.sh'; [[ \$LC_ALL == fr_FR.UTF-8 && \$LC_COLLATE == C ]]"
 check "--sante : --dry-run ignoré, et dit" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; CLI_TARGET=/nulle-part CLI_DRY_RUN=true; out=\$(run_health_mode 2>&1); grep -q -- 'Ignoré avec --health (lecture seule) : --dry-run' <<< \"\$out\""
 rm -rf "$MN"
 
@@ -1324,6 +1324,208 @@ check "santé : « mauvaise santé » visible en -q (information de sécurité)"
     _health_baseline() { :; }; _health_past_failure() { :; }; _health_refusal() { echo raison; }
     DRY_RUN=true VERBOSITY=0; out=\$(check_disk_health /x 2>&1); [[ \$out == '! Disque en mauvaise santé (raison)'* ]]"
 
+echo "catalogue de messages"
+# lang_detection_matrix : --lang > LC_ALL > LC_MESSAGES > LANG ; « en… » -> en, tout le reste -> fr
+# (ACMEFRAG_LANG n'existe pas : ce n'est pas un nom réservé de la configuration)
+lang_of() {  # lang_of [VAR=valeur…] : detect_lang dans un environnement vierge
+    env -u LC_ALL -u LC_MESSAGES -u LANG -u ACMEFRAG_LANG "$@" bash -c "source '$ROOT/AcmeFrag.sh'; detect_lang" 2>/dev/null
+}
+check "lang_detection_matrix : en_GB.UTF-8 -> en" eq "$(lang_of LANG=en_GB.UTF-8)" en
+check "lang_detection_matrix : fr_FR.UTF-8 -> fr" eq "$(lang_of LANG=fr_FR.UTF-8)" fr
+check "lang_detection_matrix : de_DE -> fr" eq "$(lang_of LANG=de_DE.UTF-8)" fr
+check "lang_detection_matrix : C -> fr" eq "$(lang_of LANG=C)" fr
+check "lang_detection_matrix : POSIX -> fr" eq "$(lang_of LANG=POSIX)" fr
+check "lang_detection_matrix : langue vide -> fr" eq "$(lang_of LANG=)" fr
+check "lang_detection_matrix : rien de posé -> fr" eq "$(lang_of)" fr
+check "lang_detection_matrix : LC_ALL=C l'emporte sur LANG=en_GB" eq "$(lang_of LC_ALL=C LANG=en_GB)" fr
+check "lang_detection_matrix : LC_ALL=en_US l'emporte sur LANG=fr_FR" eq "$(lang_of LC_ALL=en_US.UTF-8 LANG=fr_FR)" en
+check "lang_detection_matrix : LC_MESSAGES l'emporte sur LANG" eq "$(lang_of LC_MESSAGES=en_GB LANG=fr_FR)" en
+check "lang_detection_matrix : LC_ALL vide : on passe à LANG" eq "$(lang_of LC_ALL= LANG=en_GB)" en
+check "lang_detection_matrix : ACMEFRAG_LANG n'est pas lu" eq "$(lang_of ACMEFRAG_LANG=en LANG=fr_FR)" fr
+check "lang_detection_matrix : --lang fr l'emporte sur LANG=en_GB" \
+    eq "$(env LANG=en_GB bash -c "source '$ROOT/AcmeFrag.sh'; parse_args --lang fr; detect_lang")" fr
+check "lang_detection_matrix : --lang en l'emporte sur LC_ALL=fr_FR" \
+    eq "$(env LC_ALL=fr_FR.UTF-8 bash -c "source '$ROOT/AcmeFrag.sh'; parse_args --lang en; detect_lang")" en
+# Les deux catalogues : mêmes clés, mêmes marques de format, rien d'autre que %s %d %%
+declare -A CAT_FR=() CAT_EN=()
+_i18n_read "$ROOT/locale/fr.msg" CAT_FR; _i18n_read "$ROOT/locale/en.msg" CAT_EN
+msg_keys() { awk -F= '/^[[:space:]]*(#|$)/ { next } { print $1 }' "$1"; }
+check "catalogs_have_same_keys : les mêmes clés en fr et en" eq "$(diff <(msg_keys "$ROOT/locale/fr.msg" | sort) <(msg_keys "$ROOT/locale/en.msg" | sort) | head -5)" ""
+check "catalogs_have_same_keys : le catalogue n'est pas vide (> 150 clés)" test "${#CAT_FR[@]}" -gt 150
+check "catalogs_have_same_keys : aucune clé en double (fr)" eq "$(msg_keys "$ROOT/locale/fr.msg" | sort | uniq -d | head -3)" ""
+check "catalogs_have_same_keys : aucune clé en double (en)" eq "$(msg_keys "$ROOT/locale/en.msg" | sort | uniq -d | head -3)" ""
+check "catalogs_have_same_keys : clés en [a-z0-9_]" eq "$(msg_keys "$ROOT/locale/fr.msg" | grep -vcE '^[a-z][a-z0-9_]*$')" 0
+check "catalogs_have_same_keys : chaque ligne est lue par kv_parse_line (fr)" eq "$(bash -c "source '$ROOT/lib/config.sh'; n=0; while IFS= read -r l || [[ -n \$l ]]; do kv_parse_line \"\$l\"; [[ \$? -eq 2 ]] && n=\$((n+1)); done < '$ROOT/locale/fr.msg'; echo \$n")" 0
+check "catalogs_have_same_keys : chaque ligne est lue par kv_parse_line (en)" eq "$(bash -c "source '$ROOT/lib/config.sh'; n=0; while IFS= read -r l || [[ -n \$l ]]; do kv_parse_line \"\$l\"; [[ \$? -eq 2 ]] && n=\$((n+1)); done < '$ROOT/locale/en.msg'; echo \$n")" 0
+# Séquence des marques d'un format : « sds » pour « %s … %d … %s » ; « ! » si une marque est interdite
+placeholders() {
+    local f="${1//%%/}" seq="" rest
+    while [[ "$f" == *%* ]]; do
+        rest="${f#*%}"
+        case "${rest:0:1}" in s) seq+=s ;; d) seq+=d ;; *) seq+='!' ;; esac
+        f="$rest"
+    done
+    printf '%s' "$seq"
+}
+ph_bad=0 ph_bang=0 ph_missing=0
+for k in "${!CAT_FR[@]}"; do
+    [[ -v "CAT_EN[$k]" ]] || { ph_missing=$((ph_missing + 1)); continue; }
+    [[ "$(placeholders "${CAT_FR[$k]}")" == "$(placeholders "${CAT_EN[$k]}")" ]] || { ph_bad=$((ph_bad + 1)); printf '       marques différentes : %s\n' "$k"; }
+    [[ "$(placeholders "${CAT_FR[$k]}${CAT_EN[$k]}")" != *'!'* ]] || { ph_bang=$((ph_bang + 1)); printf '       marque interdite : %s\n' "$k"; }
+done
+check "catalogs_have_same_keys : même séquence de marques %s/%d dans les deux langues" eq "$ph_bad" 0
+check "catalogs_have_same_keys : seuls %s, %d et %% sont permis" eq "$ph_bang" 0
+check "catalogs_have_same_keys : aucune clé de fr absente de en" eq "$ph_missing" 0
+check "placeholders : « %% » n'est pas une marque, « %-5s » est refusé" eq "$(placeholders '90 %% %s')|$(placeholders '%-5s')" 's|!'
+# t : mise en forme par printf, arguments jamais interprétés
+tmsg() ( i18n_load "$1"; shift; t "$@" )
+check "t : français (message à deux arguments)" eq "$(tmsg fr err_need_uint --top abc)" "--top attend un entier (reçu : 'abc')"
+check "t : anglais (même clé)" eq "$(tmsg en err_need_uint --top abc)" "--top expects an integer (got: 'abc')"
+check "t : « %% » donne « % »" eq "$(tmsg fr warn_disk_full)" "Disque rempli à plus de 90 % : xfs_fsr/e4defrag manqueront de place contiguë."
+# shellcheck disable=SC2016  # argument hostile littéral
+check "t : argument contenant %s, \$(…) et \\n : pris littéralement" eq "$(tmsg en err_path_missing '%s $(touch '"$ROOT"'/.pwn) \n')" 'Path not found: %s $(touch '"$ROOT"'/.pwn) \n'
+check "t : l'argument hostile n'a rien exécuté" test ! -e "$ROOT/.pwn"
+check "t : arguments en trop ignorés (pas de format répété)" eq "$(tmsg fr err_path_missing a b c)" "Chemin introuvable : a"
+check "t : %d non numérique -> 0, sans erreur affichée" eq "$(tmsg fr info_global_result x y 2>&1)" "xfs_fsr global : 0 défragmenté(s), 0 déjà optimal(aux)"
+check "t : le format qui commence par « - » est affiché" eq "$(tmsg fr err_q_v_exclusive)" "-q et -v s'excluent"
+# Clé absente : la clé elle-même, un seul WARN au journal
+MK="$ROOT/.i18n"; mkdir -p "$MK"
+( m1="" m2=""; log_init "$MK/miss.log"; i18n_load fr; t_to m1 cle_inconnue_x; t_to m2 cle_inconnue_x; printf '%s|%s' "$m1" "$m2" > "$MK/miss.out" )
+check "clé absente : renvoie la clé elle-même" eq "$(cat "$MK/miss.out")" "cle_inconnue_x|cle_inconnue_x"
+check "clé absente : un seul WARN au journal malgré deux appels" eq "$(grep -c ' WARN .*cle_inconnue_x' "$MK/miss.log")" 1
+# Catalogue en anglais : une exécution complète avec un faux scan, mêmes codes et mêmes lignes de contrat
+printf 'x' > "$OC/scan/exemple-01.bin"
+run_lang() {  # run_lang LANG [args…] : main simulé, stdout puis stderr dans $CO/out.$LANG
+    local lg="$1"; shift
+    rm -rf "$CO/xdg"
+    cons_main '' --lang "$lg" "$@" "$OC/scan"; local rc=$?
+    cp "$CO/out" "$CO/out.$lg"; cp "$CO/err" "$CO/err.$lg"; cp "$CO/xdg/acmefrag/acmefrag.log" "$CO/log.$lg" 2>/dev/null; return "$rc"
+}
+run_lang en --auto -n -t 5; rc_en=$?
+run_lang fr --auto -n -t 5; rc_fr=$?
+check "exit_codes_language_independent : même code (simulation) en fr et en" eq "$rc_en" "$rc_fr"
+check "exit_codes_language_independent : anglais : verdict en anglais" grep -q '^✓ Done (dry run): ' "$CO/out.en"
+check "exit_codes_language_independent : anglais : aucun mot français dans la sortie" not grep -qE 'Terminé|simulé|Vérifications|fichier\(s\)|Analyse' "$CO/out.en" "$CO/err.en"
+check "exit_codes_language_independent : français : verdict en français" grep -q '^✓ Terminé (simulation) : ' "$CO/out.fr"
+check "journal en anglais : étape en anglais, mots-clés de niveau inchangés" grep -qE '^[0-9T:+-]+ INFO step: Safety checks \([0-9]+s\) \[ok\]$' "$CO/log.en"
+check "journal en français : étape en français, mêmes mots-clés de niveau" grep -qE '^[0-9T:+-]+ INFO step: Vérifications de sécurité \([0-9]+s\) \[ok\]$' "$CO/log.fr"
+for bad in "--nope" "--top abc" "-q -v"; do
+    # shellcheck disable=SC2086  # options découpées voulu
+    check "exit_codes_language_independent : « $bad » -> même code en fr et en" \
+        eq "$("$ROOT/AcmeFrag.sh" --lang en $bad >/dev/null 2>&1; echo $?)" "$("$ROOT/AcmeFrag.sh" --lang fr $bad >/dev/null 2>&1; echo $?)"
+done
+check "erreur d'usage en anglais : message anglais" grep -q 'Unknown option: --nope (see --help)' <("$ROOT/AcmeFrag.sh" --lang en --nope 2>&1)
+check "erreur d'usage : --lang après l'option fautive compte aussi" grep -q 'Unknown option: --nope' <("$ROOT/AcmeFrag.sh" --nope --lang en 2>&1)
+check "erreur d'usage sous LANG=en_GB : anglais sans --lang" grep -q 'Unknown option: --nope' <(LC_ALL=en_GB.UTF-8 "$ROOT/AcmeFrag.sh" --nope 2>&1)
+check "erreur d'usage sous LANG=C : français" grep -q 'Option inconnue : --nope' <(LC_ALL=C "$ROOT/AcmeFrag.sh" --nope 2>&1)
+# Ligne de contrat de --health : texte français exact dans les deux langues
+hl_run() {  # hl_run LANG : _health_unavailable puis run_health_check simulé, stdout seul
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; i18n_load $1
+        disk_device() { echo /dev/x; }; _health_read() { return 2; }
+        run_health_check /x; echo \"rc=\$?\"" 2>/dev/null
+}
+check "BILAN SANTÉ : ligne de contrat identique en fr et en (mesure impossible)" eq "$(hl_run en | grep '^BILAN')" "$(hl_run fr | grep '^BILAN')"
+check "BILAN SANTÉ : texte français exact en anglais" eq "$(hl_run en | grep '^BILAN')" 'BILAN SANTÉ : mesure impossible : /dev/x en veille : mesure reportée (disque non réveillé)'
+hl_alert() {  # hl_alert LANG : bilan avec alerte (hausse de réalloués), lignes BILAN
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; i18n_load $1; STATE_DIR='$MK/st$1'; rm -rf \"\$STATE_DIR\"; mkdir -p \"\$STATE_DIR/health\"
+        disk_device() { echo /dev/x; }
+        printf 'date\tbilan\t1\t5\t9\t187\t188\t194\t196\t197\t198\t199\tata\n2026-01-01T00:00:00\tPASSED\tNA\t1\tNA\tNA\tNA\t30\tNA\tNA\tNA\tNA\tNA\n' > \"\$STATE_DIR/health/SER.tsv\"
+        _health_read() { printf 'SER\tPASSED\tNA\t4\tNA\tNA\tNA\t30\tNA\tNA\tNA\tNA\tNA\n'; }
+        run_health_check /x; echo \"rc=\$?\"" 2>&1
+}
+check "BILAN SANTÉ : ligne d'alerte identique en fr et en" eq "$(hl_alert en | grep '^BILAN')" "$(hl_alert fr | grep '^BILAN')"
+check "BILAN SANTÉ : alerte rédigée en français dans la ligne de contrat" grep -q '^BILAN SANTÉ : Secteurs réalloués (5) : 1 → 4' <(hl_alert en)
+check "BILAN SANTÉ : même code (12) en fr et en" eq "$(hl_alert en | grep '^rc=')" "$(hl_alert fr | grep '^rc=')"
+check "BILAN SANTÉ : l'alerte affichée (hors ligne de contrat) suit la langue" grep -q 'ALERT: Reallocated sectors (5): 1 → 4' <(hl_alert en)
+check "BILAN SANTÉ : l'alerte affichée en français" grep -q 'ALERTE : Secteurs réalloués (5) : 1 → 4' <(hl_alert fr)
+# En-tête CSV : contrat de format, inchangé en anglais
+check "en-tête CSV inchangé en anglais" eq "$(head -n1 "$CO/xdg/acmefrag/reports/"fragmentation_*.csv 2>/dev/null | head -1)" "$(printf 'Octets\tExtents\tTaille\tChemin')"
+# --help dans les deux langues : un écran, 80 colonnes, mêmes options
+for lg in fr en; do
+    HL=$("$ROOT/AcmeFrag.sh" --lang "$lg" --help)
+    check "aide ($lg) : 40 lignes au plus" test "$(wc -l <<< "$HL")" -le 40
+    check "aide ($lg) : 80 colonnes au plus" test "$(wc -L <<< "$HL")" -le 80
+    check "aide ($lg) : renvoie vers docs/" grep -q 'docs/' <<< "$HL"
+done
+check "aide : mêmes options en fr et en" eq "$("$ROOT/AcmeFrag.sh" --lang fr --help | grep -oE -- '(^|[[:space:]])--?[a-z][a-z-]*' | tr -d ' ' | sort -u)" "$("$ROOT/AcmeFrag.sh" --lang en --help | grep -oE -- '(^|[[:space:]])--?[a-z][a-z-]*' | tr -d ' ' | sort -u)"
+check "aide : --help --lang en (ordre indifférent) est en anglais" grep -q 'Smart XFS' <("$ROOT/AcmeFrag.sh" --help --lang en)
+check "aide : LANG=en_GB sans --lang -> anglais" grep -q 'Smart XFS' <(LC_ALL=en_GB.UTF-8 "$ROOT/AcmeFrag.sh" --help)
+check "aide : LANG=C -> français" grep -q 'Défragmenteur intelligent' <(LC_ALL=C "$ROOT/AcmeFrag.sh" --help)
+# Confirmation interactive : o, O, y, Y acceptés dans les deux langues
+confirm_run() {  # confirm_run LANG REPONSE : le menu, choix 7 puis la réponse ; appelle-t-il la défragmentation globale ?
+    printf '7\n%s\nq\n' "$2" | bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; i18n_load $1
+        monitor_should_stop() { return 1; }; fs_type() { echo xfs; }
+        defrag_global_xfs() { echo GLOBAL_APPELEE; }; run_maintenance /x /x.csv" 2>&1 | grep -c GLOBAL_APPELEE
+}
+for lg in fr en; do
+    for ans in o O y Y; do check "confirmation ($lg) : « $ans » accepté" eq "$(confirm_run "$lg" "$ans")" 1; done
+    for ans in n N '' x; do check "confirmation ($lg) : « $ans » refusé" eq "$(confirm_run "$lg" "$ans")" 0; done
+done
+# Catalogue de confiance : refusé en root s'il est modifiable par un autre compte (code 8)
+check "root : catalogue non fiable -> code 8" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; is_root() { return 0; }; root_may_use() { [[ \$1 != *en.msg ]]; }; (i18n_load en) >/dev/null 2>&1; [[ \$? -eq 8 ]]"
+check "root : catalogue fiable chargé" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; is_root() { return 0; }; root_may_use() { return 0; }; i18n_load en; [[ \$(t err_bad_choice) == 'Invalid choice' ]]"
+check "root : fichier d'aide non fiable -> code 8" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; i18n_load en; is_root() { return 0; }; root_may_use() { [[ \$1 != *help.en.txt ]]; }; (print_help) >/dev/null 2>&1; [[ \$? -eq 8 ]]"
+check "catalogue chargé une seule fois par exécution" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; n=0; _i18n_read() { n=\$((n + 1)); return 0; }; I18N_LOADED=''; i18n_init; i18n_init; t_to x err_bad_choice; [[ \$n -eq 1 ]]"
+# Aucun texte écrit en dur : tout message passe par t. Exceptions explicites (contrats machine, amorçage).
+no_hardcoded() {  # no_hardcoded DOSSIER FICHIER… : lignes « fichier:n: texte » trouvées
+    local dir="$1"; shift
+    # Deux classes. A : les fonctions qui écrivent un message (out_*, warn, err, die…) :
+    # tout texte de 3 lettres de suite est suspect. B : printf, echo, read, log_write, qui
+    # servent aussi à des formats de fichier, des chemins et des données : suspects seulement
+    # si le texte a deux mots d'au moins 3 lettres séparés par une espace (une phrase). Ce qui vient d'un $(t …),
+    # d'une variable ou d'une expansion est retiré avant l'examen.
+    ( cd "$dir" && awk '
+        function strip(s,   prev) {
+            gsub(/\$\(\([^()]*\)\)/, "", s)
+            do { prev = s; gsub(/\$\([^()]*\)/, "", s) } while (s != prev)
+            gsub(/\$\{[^}]*\}/, "", s); gsub(/\$[A-Za-z_][A-Za-z0-9_]*/, "", s); gsub(/\$[0-9@*#?]/, "", s)
+            return s
+        }
+        function flag(file, n, s, classb,   lit, rest, t) {
+            rest = strip(s)
+            while (match(rest, /"[^"]*"|\x27[^\x27]*\x27/)) {
+                lit = substr(rest, RSTART + 1, RLENGTH - 2); rest = substr(rest, RSTART + RLENGTH)
+                t = lit; gsub(/%[-0-9.]*[sd]/, "", t); gsub(/\\[a-zA-Z]/, "", t)
+                if (classb ? (t ~ /[A-Za-z][A-Za-z][A-Za-z][^ ]* +[^ ]*[A-Za-z][A-Za-z][A-Za-z]/) : (t ~ /[A-Za-z][A-Za-z][A-Za-z]/))
+                    printf "%s:%d: %s\n", file, n, lit
+            }
+        }
+        FNR == 1 { carry = 0 }
+        /^[[:space:]]*#/ { next }
+        / awk / { carry = 0; next }      # programme awk : du code, pas un message
+        {
+            line = $0
+            if (!carry) {
+                if (!match(line, /(^|[^[:alnum:]_.-])(out_(info|detail|ok|warn|mark|error|alert|title|step|verdict|final)|log_write|log|ok|warn|err|die|title|step_end|_file_report|_config_warn|_menu|_menu_title|printf|echo|read|_health_unavailable|_health_alert)[[:space:]]/)) next
+                w = substr(line, RSTART, RLENGTH); classb = (w ~ /(printf|echo|read|log_write)[[:space:]]$/)
+                line = substr(line, RSTART)
+            }
+            flag(FILENAME, FNR, line, classb)
+            carry = (line ~ /\\$/)
+        }' "$@" )
+}
+# Exceptions : (fichier, motif du texte) ; chacune est un contrat machine, un amorçage avant le chargement du catalogue, ou un texte de structure du journal.
+declare -a HC_ALLOWED=(
+    'AcmeFrag.sh:Refus'                   # amorçage : refus de confiance avant tout chargement (le catalogue n'est pas encore lisible)
+    'lib/i18n.sh:Refus'                   # amorçage : catalogue ou aide non fiable (le catalogue n'est pas utilisable)
+    'lib/i18n.sh:Catalogue de messages'   # amorçage : catalogue illisible, repli sur le français
+    'lib/i18n.sh:message catalogue'       # journal : clé absente (diagnostic du catalogue lui-même, pas un message d'usage)
+    'lib/security_checks.sh:filefrag'     # noms d'outils à chercher dans le PATH (données, pas un message)
+)
+hc_found=$(no_hardcoded "$ROOT" AcmeFrag.sh config.sh lib/*.sh)
+hc_rest=$(awk -v allowed="$(printf '%s\n' "${HC_ALLOWED[@]}")" '
+    BEGIN { n = split(allowed, a, "\n") }
+    { keep = 1
+      for (i = 1; i <= n; i++) { f = a[i]; sub(/:.*/, "", f); p = a[i]; sub(/^[^:]*:/, "", p)
+          if (index($0, f ":") == 1 && index($0, p)) keep = 0 }
+      if (keep) print }' <<< "$hc_found")
+check "no_hardcoded_user_strings : aucun texte en dur hors exceptions" eq "$hc_rest" ""
+check "no_hardcoded_user_strings : la liste d'exceptions reste courte (<= 12)" test "${#HC_ALLOWED[@]}" -le 12
+# Contrôle du contrôle : un texte en dur ajouté est vu
+hc_probe="$ROOT/.i18n/probe"; mkdir -p "$hc_probe/lib"
+# shellcheck disable=SC2016  # le source d'essai est littéral
+printf 'f() {\n    warn "Un texte en dur"\n    die "$EXIT_USAGE" \\\n        "Autre texte"\n    warn "$(t cle "$x")"\n}\n' > "$hc_probe/lib/x.sh"
+check "no_hardcoded_user_strings : le contrôle voit warn et die + continuation, ignore t" eq "$(no_hardcoded "$hc_probe" lib/x.sh | wc -l)" 2
 echo "isolation"
 check "aucun appel à sudo pendant les tests" eq "$(cat "$SUDO_LOG")" ""
 
