@@ -242,6 +242,8 @@ state_dir() { local STATE_DIR STATE_NOTE STATE_FATAL; _state_resolve; printf '%s
 # Après la configuration : résout STATE_DIR et le défaut de REPORT_DIR
 # (<état>/reports) ; avertit d'un repli et de l'ancien dossier reports du code.
 resolve_state_paths() {
+    # Barres finales retirées d'abord : « reports/ » et « reports » désignent le même dossier
+    while (( ${#REPORT_DIR} > 1 )) && [[ "$REPORT_DIR" == */ ]]; do REPORT_DIR="${REPORT_DIR%/}"; done
     _state_resolve
     [[ -z "$STATE_FATAL" ]] || die "$EXIT_UNTRUSTED" "$(t state_refused "$STATE_FATAL")"
     # Repli structurel (AcmeFrag appartient à root, lancé par sudo : le cas normal d'une
@@ -255,7 +257,6 @@ resolve_state_paths() {
     if [[ -d "${ACMEFRAG_HOME}/reports" && "$REPORT_DIR" != "${ACMEFRAG_HOME}/reports" ]]; then
         _config_warn "$(t reports_old_unused "${ACMEFRAG_HOME}/reports" "${REPORT_DIR:-?}")"
     fi
-    # Health history of 4.x: REPORT_DIR/sante, and the 4.x default location, <code>/reports/sante
     # Historique santé de 4.x : REPORT_DIR/sante, et l'ancien défaut <code>/reports/sante
     local d old_health=()
     [[ -z "$REPORT_DIR" ]] || old_health+=("$REPORT_DIR/sante")
@@ -292,7 +293,7 @@ print_help() {
 # ==============================================================================
 CLI_TARGET="" CLI_MODE="" CLI_SEUIL="" CLI_TOP="" CLI_MIN_EXT=""
 CLI_DRY_RUN="" CLI_FORCE_SSD="" CLI_NO_MONITOR="" CLI_NO_QOS=""
-CLI_HEALTH="" CLI_FORCE_HEALTH="" CLI_CONFIG="" CLI_PRINT_CONFIG="" CLI_QOS_APPLIED=""
+CLI_HEALTH="" CLI_FORCE_HEALTH="" CLI_CONFIG="" CLI_PRINT_CONFIG="" CLI_QOS_APPLIED="" CLI_LEGACY_ENV=""
 # Options communes : lues et validées ici, leurs effets viennent avec la console
 # (VERBOSITY, CLI_NO_COLOR), les messages (UI_LANG, vide = automatique) et le bilan
 # (OUTPUT_FORMAT).
@@ -320,7 +321,7 @@ parse_args() {
         [[ "$a" == -- ]] && break
         # la valeur d'une autre option (--config --lang : un fichier nommé « --lang ») n'est pas une option
         case "$prev" in
-            --config|--format|-s|--threshold|--seuil|-t|--top|-e|--min-extents) prev=""; continue ;;
+            --config|--format|-s|--threshold|--seuil|-t|--top|-e|--min-extents|--legacy-env) prev=""; continue ;;
         esac
         prev="$a"
     done
@@ -339,6 +340,8 @@ parse_args() {
             --no-monitor)       CLI_NO_MONITOR=true ;;
             --no-qos)           CLI_NO_QOS=true ;;
             --qos-applied)      CLI_QOS_APPLIED=true ;;   # interne : posé par apply_qos au relancement
+            --legacy-env)       (( $# >= 2 )) || die "$EXIT_USAGE" "$(t err_unknown_option "$1")"
+                                CLI_LEGACY_ENV="$2"; shift; vt=1 ;;   # interne : variables 4.x trouvées avant le relancement
             --config)           [[ -n "${2:-}" ]] || die "$EXIT_USAGE" "$(t err_config_needs_file)"
                                 CLI_CONFIG="$2"; shift; vt=1 ;;
             --print-config)     CLI_PRINT_CONFIG=true ;;
@@ -422,7 +425,10 @@ apply_qos() {
     fi
     local -a prio=(nice -n "$QOS_NICE")
     command -v ionice >/dev/null 2>&1 && prio+=(ionice -c "$QOS_IO_CLASS")
-    exec "${prio[@]}" "$ACMEFRAG_SELF" --qos-applied "$@"
+    # Les variables 4.x trouvées suivent la relance (retirées de l'environnement par le balayage)
+    local -a legacy=()
+    (( ${#CONFIG_LEGACY_ENV_FOUND[@]} == 0 )) || legacy=(--legacy-env "$(IFS=,; printf '%s' "${CONFIG_LEGACY_ENV_FOUND[*]}")")
+    exec "${prio[@]}" "$ACMEFRAG_SELF" --qos-applied "${legacy[@]}" "$@"
 }
 
 # nice $1 en vigueur au moins égal à QOS_NICE ? `nice -n` ajoute à celui du parent

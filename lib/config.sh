@@ -117,6 +117,28 @@ _config_in_list() {
     for x in "$@"; do [[ "$x" == "$k" ]] && return 0; done; return 1
 }
 
+# EN: Is VALUE a "false" for DRY_RUN? The set the 5.0 boolean parser reads as false
+#     (false, no, 0, any case), plus empty (nothing set). Used for the 4.x environment,
+#     the 4.x config files and a DRY_RUN key: anything else is refused, because a
+#     requested simulation must never become a real run.
+# FR: VALEUR est-elle un « faux » pour DRY_RUN ? L'ensemble que l'analyseur de booléens
+#     de la 5.0 lit comme faux (false, no, 0, casse ignorée), plus le vide (rien posé).
+#     Sert à l'environnement 4.x, aux fichiers 4.x et à une clé DRY_RUN : tout le reste
+#     est refusé, une simulation demandée ne devant jamais devenir une vraie passe.
+_config_dry_run_false() {
+    case "${1,,}" in ''|false|no|0) return 0 ;; *) return 1 ;; esac
+}
+
+# EN: Place shown in error messages, from the "where" argument of _config_assign.
+# FR: Lieu cité dans les messages d'erreur, depuis l'argument « where » de _config_assign.
+_config_where_text() {
+    case "$1" in
+        cli)   t where_cli ;;
+        env:*) t where_env "${1#env:}" ;;
+        *)     printf '%s\n' "$1" ;;
+    esac
+}
+
 # EN: Store VALUE into whitelisted KEY. Booleans are normalized; $4 is the
 #     place shown in error messages: "file:line", "cli", or "env:VARIABLE" (the
 #     words are built only on the error path).
@@ -129,16 +151,22 @@ _config_assign() {  # key value origin where
         case "${value,,}" in
             true|yes|1)  value=true ;;
             false|no|0)  value=false ;;
-            *) case "$where" in
-                   cli)   w=$(t where_cli) ;;
-                   env:*) w=$(t where_env "${where#env:}") ;;
-                   *)     w="$where" ;;
-               esac
+            *) w=$(_config_where_text "$where")
                err "$(t err_cfg_bool "$w" "$key" "$value")"
                exit "$EXIT_USAGE" ;;
         esac
     fi
     if _config_in_list "$key" "${CONFIG_LIST_KEYS[@]}"; then
+        # EN: a 4.x bash array copied as is ("(...)" or quoted items) would become patterns
+        #     that match nothing, silently: refused, with the 5.0 format.
+        # FR: un tableau bash de 4.x recopié tel quel (« (...) » ou éléments entre
+        #     guillemets) deviendrait des motifs qui ne correspondent à rien, sans bruit :
+        #     refusé, avec le format de la 5.0.
+        if [[ "$value" == '('* || "$value" == *\'* || "$value" == *\"* ]]; then
+            w=$(_config_where_text "$where")
+            err "$(t err_cfg_list_format "$w" "$key")"
+            exit "$EXIT_USAGE"
+        fi
         # read -a splits on whitespace only: no glob expansion
         # read -a ne coupe que sur les espaces : aucune expansion de glob
         # shellcheck disable=SC2229  # name comes from the whitelist / nom issu de la liste blanche
@@ -163,6 +191,11 @@ _config_read_file() {  # file origin
             1) continue ;;
             2) _config_warn "$(t warn_cfg_bad_line "$fname" "$lineno")"; continue ;;
         esac
+        # EN: DRY_RUN was a 4.x setting: a value other than false is refused (not "unknown key").
+        # FR: DRY_RUN était un réglage 4.x : une valeur autre que false est refusée (pas « clé inconnue »).
+        if [[ "$KV_KEY" == DRY_RUN ]] && ! _config_dry_run_false "$KV_VALUE"; then
+            die "$EXIT_USAGE" "$(t err_cfg_dry_run_key "$file:$lineno")"
+        fi
         if ! _config_is_key "$KV_KEY"; then
             _config_warn "$(t warn_cfg_unknown_key "$fname" "$lineno" "$KV_KEY")"
             continue
@@ -232,20 +265,44 @@ CONFIG_LEGACY_ENV_KEYS=(
     DRY_RUN FORCE_SSD FORCE_HEALTH
 )
 CONFIG_LEGACY_ENV_FOUND=()
+# EN: Every exported 4.x name is also removed from the environment (export -n): 5.0 does
+#     not need it exported, and it must not leak into the relaunched process (nice/ionice),
+#     where DRY_RUN set by -n would be taken for a 4.x variable. The names found travel to
+#     the relaunch in the internal option --legacy-env (CLI_LEGACY_ENV, comma-separated; only
+#     names of the list are kept), so that the last process warns, once.
+# FR: Tout nom 4.x exporté est aussi retiré de l'environnement (export -n) : la 5.0 n'a pas
+#     besoin qu'il soit exporté, et il ne doit pas fuir dans le processus relancé
+#     (nice/ionice), où DRY_RUN posé par -n passerait pour une variable 4.x. Les noms trouvés
+#     voyagent vers la relance par l'option interne --legacy-env (CLI_LEGACY_ENV, séparés par
+#     des virgules ; seuls les noms de la liste sont gardés), pour que le dernier processus
+#     avertisse, une fois.
 config_legacy_env_scan() {
-    local k decl attrs
+    local k decl attrs given g found
     CONFIG_LEGACY_ENV_FOUND=()
     for k in "${CONFIG_LEGACY_ENV_KEYS[@]}"; do
         decl=$(declare -p "$k" 2>/dev/null) || continue
         attrs="${decl#declare }"; attrs="${attrs%% *}"
-        [[ "$attrs" == -*x* && -n "${!k:-}" ]] || continue     # exported and non-empty / exportée et non vide
+        [[ "$attrs" == -*x* ]] || continue                     # exported / exportée
+        # shellcheck disable=SC2163  # the name comes from the frozen list / nom issu de la liste figée
+        export -n "$k" 2>/dev/null || true
+        [[ -n "${!k:-}" ]] || continue                         # non-empty / non vide
         CONFIG_LEGACY_ENV_FOUND+=("$k")
         # 4.1.2 accepted true|false in any case: anything else was an error there too
         # 4.1.2 acceptait true|false, casse ignorée : le reste y était déjà une erreur
-        if [[ "$k" == DRY_RUN && "${!k,,}" != false ]]; then
+        if [[ "$k" == DRY_RUN ]] && ! _config_dry_run_false "${!k}"; then
             die "$EXIT_USAGE" "$(t err_legacy_dry_run)"
         fi
     done
+    # Relaunched process: the names found by the first one / Processus relancé : les noms du premier
+    if [[ -n "${CLI_LEGACY_ENV:-}" ]]; then
+        IFS=, read -ra given <<< "$CLI_LEGACY_ENV"
+        for g in "${given[@]}"; do
+            _config_in_list "$g" "${CONFIG_LEGACY_ENV_KEYS[@]}" || continue
+            found=false
+            for k in "${CONFIG_LEGACY_ENV_FOUND[@]}"; do [[ "$k" == "$g" ]] && found=true; done
+            $found || CONFIG_LEGACY_ENV_FOUND+=("$g")
+        done
+    fi
     return 0
 }
 config_legacy_env_warn() {
@@ -261,6 +318,38 @@ config_legacy_env_warn() {
         list+="${list:+, }${k} -> ${repl}"
     done
     _config_warn -s "$(t warn_cfg_legacy_env "$list")"
+}
+
+# EN: A 4.x file (local.conf, /etc/acmefrag.conf) is never read as settings, but it may
+#     have set DRY_RUN: it is then read as text, line by line, never sourced (same trust
+#     rule as the KEY=value reader: untrusted as root, exit 8). The last assignment
+#     wins, as when sourced; the 4.x forms are accepted (optional "export ", single or
+#     double quotes, trailing comment). A value that is not false (see
+#     _config_dry_run_false) is refused: with the file ignored, the run would be real.
+#     $1 = file, $2 = where its settings go now.
+# FR: Un fichier 4.x (local.conf, /etc/acmefrag.conf) n'est jamais lu comme réglages, mais il
+#     a pu poser DRY_RUN : il est alors lu comme du texte, ligne à ligne, jamais sourcé (même
+#     règle de confiance que le lecteur CLE=valeur : non fiable en root, code 8). La dernière
+#     affectation l'emporte, comme au sourçage ; les formes 4.x sont acceptées (« export »
+#     facultatif, guillemets simples ou doubles, commentaire final). Une valeur qui n'est pas
+#     fausse (voir _config_dry_run_false) est refusée : le fichier étant ignoré, la passe
+#     serait réelle. $1 = fichier, $2 = où vont ses réglages maintenant.
+_config_legacy_dry_run_check() {
+    local file="$1" newpath="$2" line v q last=""
+    if is_root && ! root_may_use "$file"; then
+        die "$EXIT_UNTRUSTED" "$(t err_refused_untrusted "$file" "$(t untrusted_why)")"
+    fi
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?DRY_RUN=(.*)$ ]] || continue
+        v="${BASH_REMATCH[2]}"
+        case "${v:0:1}" in
+            '"'|"'") q="${v:0:1}"; v="${v:1}"; v="${v%%"$q"*}" ;;
+            *)       v="${v%%[[:space:];#]*}" ;;
+        esac
+        last="$v"
+    done < "$file"
+    _config_dry_run_false "$last" || die "$EXIT_USAGE" "$(t err_legacy_dry_run_file "$file" "$newpath")"
 }
 
 # EN: Load defaults, then files, then ACMEFRAG_<KEY> variables. The CLI layer
@@ -305,12 +394,16 @@ config_load() {
 
     # Former sourced file: never read any more / Ancien fichier sourcé : plus lu
     if [[ -e "${ACMEFRAG_HOME}/local.conf" ]]; then
+        [[ -f "${ACMEFRAG_HOME}/local.conf" && -r "${ACMEFRAG_HOME}/local.conf" ]] \
+            && _config_legacy_dry_run_check "${ACMEFRAG_HOME}/local.conf" "${userconf:-$(config_user_file)}"
         _config_warn "$(t warn_cfg_localconf "${ACMEFRAG_HOME}/local.conf" "${userconf:-$(config_user_file)}")"
     fi
     # Former system file of 4.x: never read any more / Ancien fichier système 4.x : plus lu
     # ACMEFRAG_LEGACY_SYSTEM_CONF is for tests only / sert aux tests seulement
     f="${ACMEFRAG_LEGACY_SYSTEM_CONF:-/etc/acmefrag.conf}"
     if [[ -e "$f" ]]; then
+        [[ -f "$f" && -r "$f" ]] \
+            && _config_legacy_dry_run_check "$f" "${ACMEFRAG_SYSTEM_CONF:-/etc/acmefrag/acmefrag.conf}"
         _config_warn "$(t warn_cfg_legacy_etc "$f" "${ACMEFRAG_SYSTEM_CONF:-/etc/acmefrag/acmefrag.conf}")"
     fi
     return 0

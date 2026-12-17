@@ -196,6 +196,64 @@ DRY_RUN=false "$ROOT/AcmeFrag.sh" --print-config >/dev/null 2>&1; dr_rc=$?
 check "DRY_RUN=false : pas de refus" eq "$dr_rc" 0
 DRY_RUN='' "$ROOT/AcmeFrag.sh" --print-config >/dev/null 2>&1; dr_rc=$?
 check "DRY_RUN vide : pas de refus" eq "$dr_rc" 0
+echo "DRY_RUN : valeurs fausses de la 5.0 (false, no, 0), casse ignorée"
+for dv in false no 0 FALSE No; do
+    DRY_RUN=$dv "$ROOT/AcmeFrag.sh" --print-config >"$CF/dr.out" 2>"$CF/dr.err"; dr_rc=$?
+    check "DRY_RUN=$dv dans l'environnement : pas de refus, avertissement seul" eq "$dr_rc/$(grep -c 'DRY_RUN -> --dry-run' "$CF/dr.err")" "0/1"
+done
+for dv in true yes 1 maybe; do
+    DRY_RUN=$dv "$ROOT/AcmeFrag.sh" --print-config >/dev/null 2>&1; dr_rc=$?
+    check "DRY_RUN=$dv dans l'environnement : refus code 2" eq "$dr_rc" 2
+done
+echo "DRY_RUN dans les fichiers de configuration (une simulation demandée ne devient jamais une vraie passe)"
+legacy_rc() {   # contenu de l'ancien fichier système 4.x (printf) ; code de sortie, stderr dans $CF/lg.err
+    # shellcheck disable=SC2059  # le contenu est le format (\n voulus)
+    printf "$1" > "$CF/legacy-dry.conf"
+    ACMEFRAG_LEGACY_SYSTEM_CONF="$CF/legacy-dry.conf" "$ROOT/AcmeFrag.sh" --print-config >"$CF/lg.out" 2>"$CF/lg.err"; return $?
+}
+legacy_rc 'DRY_RUN=true\n'; lg_rc=$?
+check "ancien /etc/acmefrag.conf avec DRY_RUN=true : refus code 2" eq "$lg_rc" 2
+check "ancien /etc/acmefrag.conf : le message nomme le fichier et renvoie à --dry-run" eq "$(grep -c "legacy-dry.conf.*--dry-run" "$CF/lg.err")" 1
+check "ancien /etc/acmefrag.conf : rien n'est lancé" test ! -s "$CF/lg.out"
+# shellcheck disable=SC2016  # contenus littéraux de fichiers 4.x
+for form in 'export DRY_RUN=true' 'DRY_RUN="true"' "DRY_RUN='yes'" '  DRY_RUN=1   # simulation' 'DRY_RUN=true;' 'DRY_RUN=$(echo x)' 'DRY_RUN=false\nDRY_RUN=true' 'DRY_RUN=TRUE'; do
+    legacy_rc "$form\n"; lg_rc=$?
+    check "ancien fichier 4.x [$form] : refus code 2" eq "$lg_rc" 2
+done
+for form in 'DRY_RUN=false' 'DRY_RUN="false"' 'export DRY_RUN=no' 'DRY_RUN=0' 'DRY_RUN=' 'DRY_RUN=true\nDRY_RUN=false' '# DRY_RUN=true' 'X_DRY_RUN=true'; do
+    legacy_rc "$form\n"; lg_rc=$?
+    check "ancien fichier 4.x [$form] : pas de refus, avertissement ordinaire" eq "$lg_rc/$(grep -c 'legacy-dry.conf n.est plus lu' "$CF/lg.err")" "0/1"
+done
+printf 'DRY_RUN=true\n' > "$ROOT/local.conf"
+"$ROOT/AcmeFrag.sh" --print-config >"$CF/lg.out" 2>"$CF/lg.err"; lg_rc=$?
+rm -f "$ROOT/local.conf"
+check "ancien local.conf avec DRY_RUN=true : refus code 2, fichier nommé" eq "$lg_rc/$(grep -c 'local.conf.*--dry-run' "$CF/lg.err")" "2/1"
+printf 'DRY_RUN=false\n' > "$ROOT/local.conf"
+"$ROOT/AcmeFrag.sh" --print-config >"$CF/lg.out" 2>"$CF/lg.err"; lg_rc=$?
+rm -f "$ROOT/local.conf"
+check "ancien local.conf avec DRY_RUN=false : pas de refus" eq "$lg_rc" 0
+printf 'DRY_RUN=true\n' > "$CF/new-dry.conf"
+"$ROOT/AcmeFrag.sh" --print-config --config "$CF/new-dry.conf" >"$CF/lg.out" 2>"$CF/lg.err"; lg_rc=$?
+check "clé DRY_RUN=true dans un fichier 5.0 : refus code 2" eq "$lg_rc" 2
+check "clé DRY_RUN dans un fichier 5.0 : message avec fichier:ligne et -n/--dry-run" eq "$(grep -c "new-dry.conf:1.*--dry-run" "$CF/lg.err")" 1
+check "clé DRY_RUN dans un fichier 5.0 : pas présentée comme une clé inconnue" eq "$(grep -c 'clé inconnue' "$CF/lg.err")" 0
+printf 'DRY_RUN=false\n' > "$CF/new-dry.conf"
+"$ROOT/AcmeFrag.sh" --print-config --config "$CF/new-dry.conf" >"$CF/lg.out" 2>"$CF/lg.err"; lg_rc=$?
+check "clé DRY_RUN=false dans un fichier 5.0 : pas de refus" eq "$lg_rc" 0
+printf 'DRY_RUN=true\n' > "$CF/new-dry.conf"
+"$ROOT/AcmeFrag.sh" --lang en --print-config --config "$CF/new-dry.conf" >/dev/null 2>"$CF/lg.err"; lg_rc=$?
+check "clé DRY_RUN dans un fichier 5.0 : message en anglais" eq "$lg_rc/$(grep -c 'no longer a setting.*--dry-run' "$CF/lg.err")" "2/1"
+echo "listes en syntaxe de tableau bash de 4.x"
+for form in "SCAN_EXCLUDES=('*.tmp' '*.part')" 'SCAN_EXCLUDES=(*.tmp *.part)' "SCAN_EXCLUDES='*.tmp' '*.part'" 'SCAN_EXCLUDES=*.tmp "*.part"' "LINK_DIRS=('a' 'b')"; do
+    printf '%s\n' "$form" > "$CF/arr.conf"
+    "$ROOT/AcmeFrag.sh" --print-config --config "$CF/arr.conf" >"$CF/lg.out" 2>"$CF/lg.err"; lg_rc=$?
+    check "liste [$form] : refus code 2, message sur le format 5.0" eq "$lg_rc/$(grep -c 'arr.conf:1.*séparés par des espaces' "$CF/lg.err")" "2/1"
+done
+ACMEFRAG_SCAN_EXCLUDES="('*.tmp')" "$ROOT/AcmeFrag.sh" --print-config >/dev/null 2>"$CF/lg.err"; lg_rc=$?
+check "liste en tableau bash dans ACMEFRAG_SCAN_EXCLUDES : refus code 2" eq "$lg_rc" 2
+printf 'SCAN_EXCLUDES="*.tmp *.part"\n' > "$CF/arr.conf"
+lg_out=$("$ROOT/AcmeFrag.sh" --print-config --config "$CF/arr.conf" 2>&1)
+check "liste entre guillemets englobants : acceptée (une seule paire retirée)" grep -qx 'SCAN_EXCLUDES=\*.tmp \*.part  # --config' <<< "$lg_out"
 check "aucun source ni eval sur la configuration" bash -c "! grep -nE '^[^#]*(\beval\b|\bsource\b)' '$ROOT/lib/config.sh'"
 
 echo "parse_args"
@@ -930,6 +988,9 @@ check "ancien historique santé du défaut 4.x : avertissement qui le nomme et d
 check "ancien historique santé du défaut 4.x : l'avertissement du dossier reports reste" eq "$(grep -c . <<< "$hs")" 2
 hs=$(XDG_STATE_HOME=/xdg ACMEFRAG_REPORT_DIR="$ROOT/reports" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; config_load; resolve_state_paths" 2>&1)
 check "historique santé : REPORT_DIR sur l'ancien défaut, un seul avertissement (pas de doublon)" eq "$(grep -c 'sante n.est plus lu' <<< "$hs")" 1
+hs=$(XDG_STATE_HOME=/xdg ACMEFRAG_REPORT_DIR="$ROOT/reports/" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; config_load; resolve_state_paths" 2>&1)
+check "REPORT_DIR avec barre finale : pas de faux avertissement « reports n'est plus utilisé »" eq "$(grep -c "reports n.est plus utilisé" <<< "$hs")" 0
+check "REPORT_DIR avec barre finale : un seul avertissement d'historique santé (pas de //)" eq "$(grep -c 'sante n.est plus lu' <<< "$hs")/$(grep -c '//' <<< "$hs")" "1/0"
 rm -rf "$ROOT/reports"
 check "pas d'ancien dossier reports : aucun avertissement" eq "$(XDG_STATE_HOME=/xdg bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; resolve_state_paths" 2>&1)" ""
 check "repli /var/log/acmefrag : aucun avertissement à la console (cas normal d'une installation root)" \
@@ -2308,6 +2369,18 @@ check "m1 root : avant le relancement, aucun avertissement de configuration n'es
 check "m1 root : le relancement sous nice a bien lieu (cas de test valide)" grep -q -- '--qos-applied' "$M1/appels"
 check "m1 root : processus relancé (--qos-applied) : l'avertissement sort une fois" eq "$(m1_main --qos-applied --config "$M1/inconnue.conf" /x | grep -c '^! ')" 1
 check "m1 root : QoS désactivée (pas de relancement) : l'avertissement sort une fois" eq "$(m1_main --no-qos --config "$M1/inconnue.conf" /x | grep -c '^! ')" 1
+# variables 4.x exportées : retirées de l'environnement, et la liste suit la relance (--legacy-env)
+# shellcheck disable=SC2016  # développé par le faux outil
+printf '#!/usr/bin/env bash\nprintf "nice dry=%%s %%s\\n" "${DRY_RUN-unset}" "$*" >> "%s"\nexit 0\n' "$M1/appels" > "$M1/bin/nice"
+check "m1 root : DRY_RUN exporté (false) + -n : pas de refus avant la relance" eq "$(DRY_RUN=false INTEL_THRESHOLD_MO=999 m1_main -n /x | grep -c "n'est plus lu dans l'environnement")" 0
+check "m1 root : le relancement ne reçoit plus DRY_RUN (retiré de l'environnement)" grep -q 'nice dry=unset ' "$M1/appels"
+check "m1 root : le relancement reçoit la liste des variables 4.x trouvées" grep -q -- '--legacy-env INTEL_THRESHOLD_MO,DRY_RUN' "$M1/appels"
+m1o=$(m1_main --qos-applied --legacy-env DRY_RUN,INTEL_THRESHOLD_MO -n /x)
+check "m1 root : processus relancé : -n accepté, un seul avertissement qui cite les deux variables" eq "$(grep -c '^! ' <<< "$m1o")/$(grep -c "DRY_RUN -> --dry-run.*INTEL_THRESHOLD_MO -> ACMEFRAG_INTEL_THRESHOLD_MO" <<< "$m1o")" "1/1"
+check "m1 root : processus relancé : -n ne devient pas un refus" eq "$(grep -c "n'est plus lu dans l'environnement" <<< "$m1o")" 0
+check "m1 : --legacy-env ne retient que les noms 4.x connus" eq "$(m1_main --qos-applied --legacy-env PATH,HOME,FOO -n /x | grep -c '^! ')" 0
+check "m1 : variable 4.x exportée : retirée de l'environnement des processus fils" \
+    eq "$(DRY_RUN='' INTEL_THRESHOLD_MO=5 bash -c "source '$ROOT/AcmeFrag.sh'; set +e; export DRY_RUN INTEL_THRESHOLD_MO; config_legacy_env_scan; bash -c 'echo \${DRY_RUN-unset}/\${INTEL_THRESHOLD_MO-unset}'")" "unset/unset"
 
 # --- m2 : annuaire muet pour « group » (délai ou erreur) : groupe jamais jugé privé
 M2="$FW/m2"; mkdir -p "$M2/bin"

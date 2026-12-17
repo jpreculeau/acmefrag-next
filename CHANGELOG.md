@@ -16,10 +16,16 @@ First release of this repository. See the [README](README.md) and the
   path), and neither is the 4.x system file `/etc/acmefrag.conf` (a warning names
   `/etc/acmefrag/acmefrag.conf`). Precedence: defaults, system file, user file, `ACMEFRAG_<KEY>`
   environment variables, options; unprefixed variables are no longer read (a warning names
-  each one set in the environment and its replacement; `DRY_RUN` set to anything but `false`
-  is refused with exit code 2, use `-n`/`--dry-run`). Booleans
+  each one set in the environment and its replacement, once, even when the run is relaunched
+  under `nice`/`ionice`; the names are removed from the environment of the relaunched process).
+  A requested simulation never becomes a real run: `DRY_RUN` set to anything but
+  `false`/`no`/`0` (any case) in the environment, a `DRY_RUN=` line in the old `local.conf` or
+  `/etc/acmefrag.conf` (read as text, never sourced), or a `DRY_RUN` key in a configuration
+  file is refused with exit code 2, use `-n`/`--dry-run`. Booleans
   accept `true|false|yes|no|1|0`. A list is one line, space-separated, with no
-  glob expansion (so no spaces inside an item).
+  glob expansion (so no spaces inside an item); a 4.x bash array
+  (`SCAN_EXCLUDES=('*.tmp' '*.part')`, parentheses or quotes) is refused with exit code 2
+  and the expected format.
 - **Logs, reports, health history and the lock have moved out of the code
   directory.** State directory `<state>`: `${XDG_STATE_HOME:-~/.local/state}/acmefrag`
   (under sudo, `~/.local/state/acmefrag` of the home directory of `SUDO_USER`,
