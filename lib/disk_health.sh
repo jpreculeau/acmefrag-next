@@ -239,7 +239,7 @@ run_health_check() {
     else
         file=$(_health_file "$serial")
         _health_path_safe "$file" || { _health_unavailable hu_history_link "$file"; return; }
-        log "   $(t info_serial "$serial" "$file")"
+        out_detail "   $(t info_serial "$serial" "$file")"   # série : console à partir de -v seulement, journal toujours
         _health_compare "$(_health_last "$file")" "$state"
         _health_record "$file" "$state" || written=false
     fi

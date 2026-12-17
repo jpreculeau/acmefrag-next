@@ -11,6 +11,10 @@ messages with `2>run.log`.
 - JSON output is non-interactive: `--format json` implies `--auto` unless
   `--dry-run` or `--health` is given. `--format json --interactive` exits with
   code 2 and prints nothing on standard output.
+- Standard output also stays empty, without any JSON, when the run stops before
+  the target is known: a missing required tool (exit `3`, checked before the
+  relaunch under `sudo`), a code or catalogue file refused when loading as root
+  (exit `8`), or a failed `sudo` relaunch.
 - The object is the same in both languages: keys and enumerated values are
   English, no translated text is inside. `--lang` only changes standard error.
 - Exactly one object per run, written when the run ends, whatever the exit code

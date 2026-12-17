@@ -11,6 +11,10 @@ ou garde les messages avec `2>run.log`.
 - La sortie JSON est non interactive : `--format json` implique `--auto`, sauf si
   `--dry-run` ou `--health` est donné. `--format json --interactive` sort avec le
   code 2 et n'écrit rien sur la sortie standard.
+- La sortie standard reste aussi vide, sans JSON, quand l'exécution s'arrête
+  avant que la cible soit connue : un outil obligatoire absent (code `3`, contrôlé
+  avant la relance par `sudo`), un fichier de code ou de catalogue refusé au
+  chargement en root (code `8`), ou une relance par `sudo` en échec.
 - L'objet est le même dans les deux langues : clés et valeurs énumérées en
   anglais, aucun texte traduit. `--lang` ne change que la sortie d'erreur.
 - Un seul objet par exécution, écrit à la fin, quel que soit le code de sortie

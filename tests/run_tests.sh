@@ -1175,6 +1175,11 @@ for k in sys.argv[1].split("."): d=d[k]
 sys.stdout.buffer.write((d if isinstance(d,str) else json.dumps(d,separators=(",",":"),ensure_ascii=False)).encode("utf-8"))' "$1"
     else jq -j ".$1 | if type==\"string\" then . else tojson end"; fi
 }
+# jkeys : clés de premier niveau, dans l'ordre, séparées par des virgules (stdin)
+jkeys() {
+    if command -v python3 >/dev/null 2>&1; then python3 -I -c 'import json,sys; print(",".join(json.load(sys.stdin)))'
+    else jq -r 'keys_unsorted | join(",")'; fi
+}
 jesc() { local o; json_escape_to o "$1"; printf '%s' "$o"; }
 U_FFFD=$'\xef\xbf\xbd'
 check "json_escape : guillemet et antislash" eq "$(jesc 'a"b\c')" 'a\"b\\c'
@@ -1188,6 +1193,9 @@ check "json_escape : octet isolé invalide -> U+FFFD" eq "$(jesc $'a\xffb')" "a$
 check "json_escape : séquence tronquée -> U+FFFD par octet" eq "$(jesc $'\xe2\x82')" "${U_FFFD}${U_FFFD}"
 check "json_escape : forme trop longue (C0 80) refusée" eq "$(jesc $'\xc0\x80')" "${U_FFFD}${U_FFFD}"
 check "json_escape : demi-substitut (ED A0 80) refusé" eq "$(jesc $'\xed\xa0\x80')" "${U_FFFD}${U_FFFD}${U_FFFD}"
+check "json_escape : forme trop longue E0 80 80 refusée" eq "$(jesc $'\xe0\x80\x80')" "${U_FFFD}${U_FFFD}${U_FFFD}"
+check "json_escape : forme trop longue F0 80 80 80 refusée" eq "$(jesc $'\xf0\x80\x80\x80')" "${U_FFFD}${U_FFFD}${U_FFFD}${U_FFFD}"
+check "json_escape : séquence de 4 octets tronquée en fin de chaîne" eq "$(jesc $'a\xf0\x9f\x98')" "a${U_FFFD}${U_FFFD}${U_FFFD}"
 check "json_escape : au-delà de U+10FFFF refusé" eq "$(jesc $'\xf4\x90\x80\x80')" "${U_FFFD}${U_FFFD}${U_FFFD}${U_FFFD}"
 check "json_escape : U+10FFFF accepté" eq "$(jesc $'\xf4\x8f\xbf\xbf')" $'\xf4\x8f\xbf\xbf'
 check "json_escape : octet de continuation isolé -> U+FFFD" eq "$(jesc $'\x80x')" "${U_FFFD}x"
@@ -1209,7 +1217,7 @@ check "json_is_single_valid_object : un objet JSON valide" jvalid < "$CO/out"
 check "json_is_single_valid_object : code 0" eq "$rc" 0
 check "json : toute la sortie humaine est sur stderr (verdict, étapes)" grep -q '^✓ Terminé' "$CO/err"
 check "json : rien d'humain sur stdout" not grep -q '✓\|Terminé' "$CO/out"
-check "json : clés dans l'ordre du contrat" eq "$(python3 -I -c 'import json,sys; print(",".join(json.load(sys.stdin)))' < "$CO/out")" "version,mode,target,scanned,eligible,defragmented,failed,skipped_links,multi_name_files,exit,log"
+check "json : clés dans l'ordre du contrat" eq "$(jkeys < "$CO/out")" "version,mode,target,scanned,eligible,defragmented,failed,skipped_links,multi_name_files,exit,log"
 check "json : version = ACMEFRAG_VERSION" eq "$(jget version < "$CO/out")" "$ACMEFRAG_VERSION"
 check "json : mode dry-run" eq "$(jget mode < "$CO/out")" dry-run
 check "json : cible" eq "$(jget target < "$CO/out")" "$OC/scan"
@@ -1281,12 +1289,20 @@ rm -rf "$CO/xdg"; jsmart
 HST2='check_directory_exists() { return 0; }; check_not_root_fs() { return 0; }; disk_device() { echo /dev/fake; }; require_state_dirs() { :; }'
 cons_main "$HST2" --health --format json "$OC/scan"; rc=$?
 check "json_health : code 0, une ligne JSON valide" eq "$rc/$(wc -l < "$CO/out")/$(jvalid < "$CO/out" && echo ok)" 0/1/ok
-check "json_health : clés dans l'ordre du contrat" eq "$(python3 -I -c 'import json,sys; print(",".join(json.load(sys.stdin)))' < "$CO/out")" "health,device_serial_hash,attributes,exit"
+check "json_health : clés dans l'ordre du contrat" eq "$(jkeys < "$CO/out")" "health,device_serial_hash,attributes,exit"
 check "json_health : état ok, exit 0" eq "$(jget health < "$CO/out")/$(jget exit < "$CO/out")" ok/0
 check "json_health : numéro de série haché (12 hex de sha256)" eq "$(jget device_serial_hash < "$CO/out")" "$(printf %s TEST123 | sha256sum | cut -c1-12)"
 check "json_health : le numéro de série en clair n'est nulle part" eq "$(grep -c TEST123 "$CO/out")" 0
 check "json_health : attributs (nombres, absents = null)" eq "$(jget attributes < "$CO/out")" '{"overall_assessment":"PASSED","raw_read_error_rate":0,"reallocated_sectors":40,"power_on_hours":12345,"reported_uncorrectable":null,"command_timeout":null,"temperature_celsius":40,"reallocation_events":7,"pending_sectors":0,"offline_uncorrectable":0,"crc_errors":3,"ata_error_count":4}'
 check "json_health : la ligne BILAN SANTÉ passe sur stderr, pas sur stdout" eq "$(grep -c 'BILAN SANTÉ' "$CO/out")/$(grep -c 'BILAN SANTÉ' "$CO/err")" 0/1
+# Le numéro de série en clair n'est ni sur stdout ni sur stderr au niveau par défaut (texte comme JSON)
+check "json_health : série absente de stderr (niveau par défaut)" eq "$(grep -c TEST123 "$CO/err")" 0
+rm -rf "$CO/xdg"; cons_main "$HST2" --health "$OC/scan"
+check "health texte : série absente de stdout et stderr (niveau par défaut)" eq "$(cat "$CO/out" "$CO/err" | grep -c TEST123)" 0
+rm -rf "$CO/xdg"; cons_main "$HST2" --health -v "$OC/scan"
+check "health texte -v : la ligne de série est affichée" grep -q 'TEST123' "$CO/out"
+rm -rf "$CO/xdg"; jsmart
+cons_main "$HST2" --health --format json "$OC/scan"
 jsmart 's/^(197 .* )0$/\19/'
 cons_main "$HST2" --health --format json "$OC/scan"; rc=$?
 check "json_health : alerte -> état alert, exit 12" eq "$rc/$(jget health < "$CO/out")/$(jget exit < "$CO/out")" 12/alert/12
