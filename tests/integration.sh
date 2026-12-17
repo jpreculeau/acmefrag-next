@@ -12,7 +12,8 @@ WORK=$(mktemp -d "${IT_TMPDIR:-/tmp}/acmefrag-it.XXXXXX")
 # run_tests.sh) : la configuration de la machine primerait sur celle du test.
 mkdir "$WORK/acmefrag"
 tar -C "$SOURCE" --exclude=./.git --exclude=./local.conf --exclude=./reports -cf - . | tar -C "$WORK/acmefrag" -xf -
-export ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF=/nonexistent
+# Dossier d'état d'essai : root écrirait sinon dans /var/log/acmefrag
+export ACMEFRAG_SYSTEM_CONF=/nonexistent ACMEFRAG_USER_CONF=/nonexistent ACMEFRAG_STATE_DIR="$WORK/etat"
 ACME="$WORK/acmefrag/AcmeFrag.sh"
 PASS=0 FAIL=0
 MNT="" LOOP=""
@@ -95,7 +96,7 @@ test_fs() {
     rc=0; run_acme "$MNT" --sante || rc=$?
     check "$fs : --sante sans SMART -> code 7" test "$rc" -eq 7
     check "$fs : --sante : ligne de bilan" grep -q "BILAN SANTÉ : mesure impossible" "$WORK/out.log"
-    check "$fs : --sante : pas d'historique" test ! -e "$WORK/reports/sante"
+    check "$fs : --sante : pas d'historique" test ! -e "$WORK/etat/health"
 
     # Menu interactif piloté par stdin : classement, bascule dry-run, TOP N, sélection, quitter
     rc=0
@@ -110,8 +111,8 @@ test_fs() {
     env -u TERM ACMEFRAG_REPORT_DIR="$WORK/reports" ACMEFRAG_MONITOR_INTERVAL_SEC=30 "$ACME" "$MNT" --dry-run --auto --force-ssd </dev/null >/dev/null 2>&1 || rc=$?
     check "$fs : verrou libéré entre deux lancements surveillés" test "$rc" -ne 4
 
-    # Verrou : une seconde instance doit refuser (code 4) ; il est pris sur le dossier
-    exec {fd}< "$WORK/reports"; flock "$fd"
+    # Verrou : une seconde instance doit refuser (code 4) ; fichier /run/acmefrag.lock (root)
+    exec {fd}>> /run/acmefrag.lock; flock "$fd"
     rc=0; run_acme "$MNT" --dry-run --no-monitor --force-ssd || rc=$?
     check "$fs : instance concurrente refusée (code 4)" test "$rc" -eq 4
     exec {fd}>&-

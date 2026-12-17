@@ -29,7 +29,10 @@ export NO_COLOR=1
 # shellcheck source=../AcmeFrag.sh
 source "$ROOT/AcmeFrag.sh"
 set +e +E; trap - ERR
-REPORT_DIR=$(mktemp -d "$ROOT/rapports.XXXXXX"); load_modules   # sous $ROOT : nettoyé par le trap
+load_modules
+# Dossier d'état d'essai (sous $ROOT : nettoyé par le trap) : journaux, rapports et historique santé
+XDG_STATE_HOME=$(mktemp -d "$ROOT/etat.XXXXXX"); export XDG_STATE_HOME
+REPORT_DIR=""; resolve_state_paths; mkdir -p "$REPORT_DIR"
 
 echo "parse_filefrag"
 out=$(printf '%s\n' \
@@ -217,14 +220,14 @@ PATH_SANS_FAUX="$PATH"
 export PATH="$FAKE_BIN:$PATH" FAKE_SMART_LOG="$FAKE_BIN/appels"
 # shellcheck disable=SC2317  # appelée indirectement par le code testé
 disk_device() { echo /dev/fake; }     # pas de vrai disque dans les tests
-HIST="$REPORT_DIR/sante/TEST123.tsv"
+HIST="$STATE_DIR/health/TEST123.tsv"
 # Sortie dérivée de la fixture : smart_out 's/motif/remplacement/' ...
 smart_out() {
     local f="$FAKE_BIN/sortie" e; cp "$FIX" "$f"
     for e in "$@"; do sed -i -E "$e" "$f"; done
     export FAKE_SMART_OUT="$f"
 }
-reset_smart() { rm -rf "$REPORT_DIR/sante"; : > "$FAKE_SMART_LOG"; unset FAKE_SMART_SAT FAKE_SMART_STANDBY FAKE_SMART_RC; smart_out; }
+reset_smart() { rm -rf "$STATE_DIR/health"; : > "$FAKE_SMART_LOG"; unset FAKE_SMART_SAT FAKE_SMART_STANDBY FAKE_SMART_RC; smart_out; }
 mesure() { HC_OUT=$(run_health_check /mnt/X 2>&1); HC_RC=$?; }
 
 reset_smart
@@ -312,17 +315,17 @@ reset_smart; mesure; mesure; FAKE_SMART_SAT=1 mesure
 check "lecture seule : aucun auto-test SMART lancé" not grep -qE -- '(^| )(-t|--test|-X|--abort|-s|--smart|-o|-S)( |=|$)' "$FAKE_SMART_LOG"
 
 reset_smart; smart_out 's#TEST123#../../x y#'; mesure
-check "n° de série assaini : fichier dans sante/" test -f "$REPORT_DIR/sante/.._.._x_y.tsv"
-reset_smart; mkdir -p "$REPORT_DIR/sante"; ln -s "$REPORT_DIR/cible" "$HIST"; mesure
+check "n° de série assaini : fichier dans health/" test -f "$STATE_DIR/health/.._.._x_y.tsv"
+reset_smart; mkdir -p "$STATE_DIR/health"; ln -s "$REPORT_DIR/cible" "$HIST"; mesure
 check "historique en lien symbolique refusé -> code 7" eq "$HC_RC" 7
 check "lien symbolique : cible non écrite" not test -e "$REPORT_DIR/cible"
-reset_smart; AILLEURS="$ROOT/.ailleurs"; mkdir -p "$AILLEURS"; ln -s "$AILLEURS" "$REPORT_DIR/sante"; mesure
-check "dossier sante/ en lien symbolique refusé -> code 7" eq "$HC_RC" 7
-check "dossier sante/ en lien : rien écrit ailleurs" eq "$(ls -A "$AILLEURS")" ""
-rm -rf "$AILLEURS" "$REPORT_DIR/sante"
+reset_smart; AILLEURS="$ROOT/.ailleurs"; mkdir -p "$AILLEURS"; ln -s "$AILLEURS" "$STATE_DIR/health"; mesure
+check "dossier health/ en lien symbolique refusé -> code 7" eq "$HC_RC" 7
+check "dossier health/ en lien : rien écrit ailleurs" eq "$(ls -A "$AILLEURS")" ""
+rm -rf "$AILLEURS" "$STATE_DIR/health"
 reset_smart; smart_out '/^Serial Number:/d'; mesure
 check "série illisible : mesure sans historique -> code 0" eq "$HC_RC" 0
-check "série illisible : aucun historique partagé" not test -e "$REPORT_DIR/sante"
+check "série illisible : aucun historique partagé" not test -e "$STATE_DIR/health"
 reset_smart; smart_out '/self-assessment/d' '/^ *[0-9]+ [A-Z]/d' '/^ATA Error Count/d'; mesure
 check "ni bilan ni attribut (SMART désactivé) -> code 7" eq "$HC_RC" 7
 check "ni bilan ni attribut : pas d'historique" not test -e "$HIST"
@@ -384,14 +387,14 @@ historique 1:40; smart_out; garde
 check "disque sain : valeurs affichées, pas seulement un verdict" grep -q "bilan PASSED, réalloués 40, en attente 0, erreurs ATA 4" <<< "$CD_OUT"
 PATH="$PATH_SANS_FAUX" garde
 check "smartctl absent -> poursuite (avertissement)" eq "$CD_RC" 0
-historique 1:1; cp "$HIST" "$REPORT_DIR/sante/NA.tsv"; smart_out '/^Serial Number:/d'; garde
+historique 1:1; cp "$HIST" "$STATE_DIR/health/NA.tsv"; smart_out '/^Serial Number:/d'; garde
 check "série illisible : NA.tsv jamais pris pour référence" eq "$CD_RC" 0
 # Menu interactif : sortir du dry-run rejoue le garde-fou
 menu_d() { run_maintenance /mnt/X /dev/null <<< $'d\nq' >/dev/null 2>&1; echo "$DRY_RUN"; }
 smart_out 's/result: PASSED/result: FAILED!/'
 check "menu « d » sur disque FAILED : dry-run maintenu" eq "$(DRY_RUN=true; menu_d)" true
 check "menu « d » sur disque FAILED avec --force-sante : dry-run désactivé" eq "$(DRY_RUN=true FORCE_HEALTH=true; menu_d)" false
-smart_out; rm -f "$REPORT_DIR/sante/NA.tsv"; historique 1:40
+smart_out; rm -f "$STATE_DIR/health/NA.tsv"; historique 1:40
 check "menu « d » sur disque sain : dry-run désactivé" eq "$(DRY_RUN=true; menu_d)" false
 unset -f disk_device
 export PATH="$PATH_SANS_FAUX"; unset FAKE_SMART_LOG FAKE_SMART_OUT
@@ -678,9 +681,8 @@ check "confiance : énumération des comptes en échec -> groupe refusé" eq "$(
 SUDO_UID=$((MOI + 1))
 check "confiance : AcmeFrag n'appartient pas à l'utilisateur sudo -> root seul" eq "$(trusted_owner)" "0 0"
 unset SUDO_UID SUDO_GID
-# Verrou : ne jamais ouvrir (ni tronquer) un fichier posé dans le dossier des rapports
-echo "PRÉCIEUX" > "$SEC/victime"; mkdir -p "$SEC/rep"; ln -s "$SEC/victime" "$SEC/rep/.acmefrag.lock"
-check "verrou : lien symbolique posé -> cible intacte" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; REPORT_DIR='$SEC/rep'; acquire_lock; [[ \$(cat '$SEC/victime') == PRÉCIEUX ]]"
+# Verrou : voir « verrou » plus bas (fichier du dossier d'exécution, lien refusé)
+echo "PRÉCIEUX" > "$SEC/victime"; mkdir -p "$SEC/rep"
 ln -s "$SEC/victime" "$SEC/rep/journal.log"
 check "journal en lien symbolique -> code 8" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; (start_log '$SEC/rep/journal.log') >/dev/null 2>&1; [[ \$? -eq 8 ]]"
 check "journal en lien symbolique -> cible intacte" eq "$(cat "$SEC/victime")" "PRÉCIEUX"
@@ -694,6 +696,10 @@ check "chown : jamais récursif" not grep -q -- '-R' "$SEC/chown.log"
 printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$SEC/find.log" > "$SEC/bin/find"; chmod +x "$SEC/bin/find"; : > "$SEC/find.log"
 PATH="$SEC/bin:$PATH" SUDO_UID=$MOI bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; trusted_owner() { echo '0 0'; }; REPORT_DIR='$SEC/rep'; cleanup"
 check "chown : utilisateur sudo hors confiance (installation root) -> rien" eq "$(cat "$SEC/find.log")" ""
+rm -f "$SEC/bin/find"
+printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$SEC/find.log" > "$SEC/bin/find"; chmod +x "$SEC/bin/find"; : > "$SEC/find.log"; mkdir -p "$SEC/etat"
+PATH="$SEC/bin:$PATH" SUDO_UID=$MOI bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; STATE_DIR='$SEC/etat'; REPORT_DIR='$SEC/rep'; cleanup"
+check "chown : dossier d'état (historique santé compris) rendu en plus des rapports" eq "$(grep -c -e "^$SEC/etat " -e "^$SEC/rep " "$SEC/find.log")" 2
 rm -f "$SEC/bin/find"
 check "REPORT_DIR avec barre finale normalisé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; REPORT_DIR=/x/rapports/; validate_config && [[ \$REPORT_DIR == /x/rapports ]]"
 check "dossier « sticky » de root comme ancêtre à compléter -> sûr" path_trusted /tmp 0 0 parent
@@ -759,6 +765,102 @@ check "XFS : moyenne en notation scientifique" eq "$(free_avg_mo 413 2220092667 
 check "XFS : moyenne décimale" eq "$(free_avg_mo 10 831376 83137.6)" 324
 check "XFS : aucune zone libre -> indisponible" not free_avg_mo 0 0 -nan
 check "XFS : sortie illisible -> indisponible" not free_avg_mo "" "" ""
+
+echo "chemins d'état, journal, verrou"
+ST="$ROOT/.etat"; mkdir -p "$ST/bin" "$ST/run" "$ST/sansgetent"
+# Faux getent : le dossier personnel de « sudo » est sous $ST (jamais un vrai compte)
+printf '#!/usr/bin/env bash\necho "sudo:x:1000:1000::%s/faux:/bin/sh"\n' "$ST" > "$ST/bin/getent"; chmod +x "$ST/bin/getent"
+# Préambule : root simulé ; $1 = corps de root_may_use (testé sur $1 et $2)
+stsrc() { printf "source '%s/AcmeFrag.sh'; load_modules; set +e; is_root() { return 0; }; root_may_use() { %s; }" "$ROOT" "$1"; }
+sdir() { bash -c "$(stsrc 'return 0'); $1; state_dir" 2>/dev/null; }
+check "state_dir_user : XDG_STATE_HOME" eq "$(XDG_STATE_HOME=/xdg bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; state_dir")" /xdg/acmefrag
+check "state_dir_user : sans XDG, ~/.local/state" eq "$(env -u XDG_STATE_HOME HOME=/h bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; state_dir")" /h/.local/state/acmefrag
+check "state_dir_user : XDG relatif ignoré" eq "$(XDG_STATE_HOME=rel HOME=/h bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; state_dir")" /h/.local/state/acmefrag
+check "state_dir_sudo_user : dossier personnel de SUDO_USER (getent), XDG ignoré" \
+    eq "$(sdir "PATH='$ST/bin':\$PATH SUDO_USER=sudo XDG_STATE_HOME=/ignore")" "$ST/faux/.local/state/acmefrag"
+check "state_dir_root_cron : sans SUDO_USER ni XDG -> /var/log/acmefrag" \
+    eq "$(env -u SUDO_USER -u XDG_STATE_HOME bash -c "$(stsrc 'return 0'); state_dir" 2>/dev/null)" /var/log/acmefrag
+check "state_dir_root_cron : SUDO_USER=root -> /var/log/acmefrag" \
+    eq "$(sdir "PATH='$ST/bin':\$PATH SUDO_USER=root XDG_STATE_HOME=/ignore")" /var/log/acmefrag
+# Repli : jamais d'écriture de root chez un compte non fiable
+check "state_dir_untrusted_home : ancêtre existant refusé -> /var/log/acmefrag" \
+    eq "$(bash -c "$(stsrc "[[ \$1 != '$ST' ]]"); PATH='$ST/bin':\$PATH SUDO_USER=sudo; state_dir" 2>/dev/null)" /var/log/acmefrag
+check "state_dir_untrusted_home : raison dans STATE_NOTE" \
+    bash -c "$(stsrc "[[ \$1 != '$ST' ]]"); PATH='$ST/bin':\$PATH SUDO_USER=sudo; _state_resolve; [[ \$STATE_DIR == /var/log/acmefrag && \$STATE_NOTE == *'$ST/faux/.local/state/acmefrag'* ]]"
+check "state_dir_untrusted_home : le plus proche ancêtre existant est contrôlé, comme parent à compléter" \
+    eq "$(bash -c "$(stsrc 'echo "$*" >> '"$ST"'/appels; return 0'); PATH='$ST/bin':\$PATH SUDO_USER=sudo; state_dir >/dev/null; cat '$ST/appels'")" "$ST parent"
+mkdir -p "$ST/faux/.local/state/acmefrag"
+check "state_dir_trusted_existing : dossier existant contrôlé tel quel" \
+    eq "$(bash -c "$(stsrc "[[ \$1 != '$ST/faux/.local/state/acmefrag' ]]"); PATH='$ST/bin':\$PATH SUDO_USER=sudo; state_dir" 2>/dev/null)" /var/log/acmefrag
+rm -rf "$ST/faux"
+ln -sf "$(command -v cut)" "$ST/sansgetent/cut"
+check "state_dir_untrusted_home : sans getent -> /var/log/acmefrag" \
+    eq "$(bash -c "$(stsrc 'return 0'); PATH='$ST/sansgetent'; SUDO_USER=sudo; _state_resolve; echo \$STATE_DIR" 2>/dev/null)" /var/log/acmefrag
+check "state_dir_override : ACMEFRAG_STATE_DIR (essais seulement)" \
+    eq "$(ACMEFRAG_STATE_DIR=/etat/essai bash -c "$(stsrc 'return 0'); state_dir")" /etat/essai
+
+echo "chemins : défauts, avertissements"
+check "REPORT_DIR par défaut : <état>/reports" eq "$(XDG_STATE_HOME=/xdg bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; config_load; resolve_state_paths; echo \$REPORT_DIR" 2>/dev/null)" /xdg/acmefrag/reports
+check "REPORT_DIR réglé : gardé" eq "$(XDG_STATE_HOME=/xdg ACMEFRAG_REPORT_DIR=/ailleurs bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; config_load; resolve_state_paths; echo \$REPORT_DIR" 2>/dev/null)" /ailleurs
+check "validate_config : REPORT_DIR relatif toujours refusé" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; REPORT_DIR=rel; ! validate_config 2>/dev/null"
+mkdir -p "$ROOT/reports"; touch "$ROOT/reports/ancien.csv"
+check "ancien dossier reports du code : un avertissement, rien supprimé" \
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; out=\$(XDG_STATE_HOME=/xdg resolve_state_paths 2>&1); [[ \$out == *\"$ROOT/reports n'est plus utilisé\"* && \$(grep -c . <<< \"\$out\") -eq 1 && -f '$ROOT/reports/ancien.csv' ]]"
+rm -rf "$ROOT/reports"
+check "pas d'ancien dossier reports : aucun avertissement" eq "$(XDG_STATE_HOME=/xdg bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; resolve_state_paths" 2>&1)" ""
+check "repli /var/log/acmefrag : une ligne d'avertissement avec la raison" \
+    bash -c "$(stsrc "[[ \$1 != '$ST' ]]"); PATH='$ST/bin':\$PATH SUDO_USER=sudo; out=\$(resolve_state_paths 2>&1); [[ \$(grep -c . <<< \"\$out\") -eq 1 && \$out == *'/var/log/acmefrag'* ]]"
+
+echo "dossiers d'état : création, confiance"
+check "dossiers créés en 0700 (état, rapports)" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; STATE_DIR='$ST/n/etat'; REPORT_DIR='$ST/n/etat/reports'; umask 022; require_state_dirs; [[ \$(stat -c %a '$ST/n/etat') == 700 && \$(stat -c %a '$ST/n/etat/reports') == 700 ]]"
+check "dossier de rapports ailleurs : 0700 aussi" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; STATE_DIR='$ST/n/e2'; REPORT_DIR='$ST/n/ailleurs/rap'; umask 022; require_state_dirs; [[ \$(stat -c %a '$ST/n/ailleurs/rap') == 700 ]]"
+check "dossier d'état : ancêtre non fiable refusé (code 8), rien créé" \
+    bash -c "$(stsrc "[[ \$1 != '$ST/n' ]]"); STATE_DIR='$ST/n/neuf/etat'; REPORT_DIR='$ST/n/neuf/etat/reports'; (require_state_dirs) >/dev/null 2>&1; rc=\$?; [[ \$rc -eq 8 && ! -e '$ST/n/neuf' ]]"
+check "dossier d'état : indéterminé -> erreur, pas d'écriture à la racine" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; STATE_DIR=''; REPORT_DIR=''; (require_state_dirs) >/dev/null 2>&1; [[ \$? -eq 1 ]]"
+# Sous sudo, les dossiers neufs de l'utilisateur lui sont donnés (chaîne complète), sinon root les garderait
+# shellcheck disable=SC2016  # développé par le faux install
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nmkdir -m 0700 -- "${@: -1}"\n' "$ST/install.log" > "$ST/bin/install"; chmod +x "$ST/bin/install"; : > "$ST/install.log"
+mkdir -p "$ST/home"
+bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; PATH='$ST/bin':\$PATH SUDO_UID=$(id -u) SUDO_GID=$(id -g); STATE_DIR='$ST/home/.local/state/acmefrag'; REPORT_DIR=\$STATE_DIR/reports; require_state_dirs" >/dev/null 2>&1
+check "sudo : chaque dossier neuf créé en 0700 au nom de l'utilisateur" \
+    eq "$(grep -c -e "-d -m 0700 -o $(id -u) -g $(id -g) -- $ST/home/.local" "$ST/install.log")" 4
+rm -rf "$ST/n" "$ST/bin/install"
+
+echo "verrou"
+check "lock_under_runtime_dir : XDG_RUNTIME_DIR" eq "$(XDG_RUNTIME_DIR="$ST/run" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; lock_path")" "$ST/run/acmefrag.lock"
+check "lock : sans XDG, /run/user/<uid> (ou état si absent)" \
+    bash -c "l=\$(env -u XDG_RUNTIME_DIR bash -c \"source '$ROOT/AcmeFrag.sh'; load_modules; STATE_DIR='$ST/etat'; lock_path\"); [[ \$l == /run/user/\$(id -u)/acmefrag.lock || \$l == '$ST/etat/acmefrag.lock' ]]"
+check "lock root : /run/acmefrag.lock" eq "$(bash -c "$(stsrc 'return 0'); XDG_RUNTIME_DIR='$ST/run'; lock_path")" /run/acmefrag.lock
+check "lock : dossier d'exécution absent -> dans le dossier d'état, jamais /tmp" \
+    eq "$(XDG_RUNTIME_DIR="$ST/absent" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; STATE_DIR='$ST/etat'; lock_path")" "$ST/etat/acmefrag.lock"
+check "lock : deuxième instance -> code 4, fichier 0600 créé dans le dossier d'exécution" \
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; export XDG_RUNTIME_DIR='$ST/run'; acquire_lock; (acquire_lock) >/dev/null 2>&1; rc=\$?; [[ \$rc -eq 4 && \$(stat -c %a '$ST/run/acmefrag.lock') == 600 ]]"
+rm -f "$ST/run/acmefrag.lock"
+echo "PRÉCIEUX" > "$ST/victime"; ln -s "$ST/victime" "$ST/run/acmefrag.lock"
+check "lock : lien symbolique posé -> code 8, cible intacte" \
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; export XDG_RUNTIME_DIR='$ST/run'; (acquire_lock) >/dev/null 2>&1; rc=\$?; [[ \$rc -eq 8 && \$(cat '$ST/victime') == PRÉCIEUX ]]"
+rm -f "$ST/run/acmefrag.lock"
+
+echo "rien n'est écrit dans le dossier du code"
+# Lancement complet de main (--auto --dry-run) avec les étapes système bouchonnées
+CODE="$ST/code"; mkdir -p "$CODE" "$ST/cible"
+tar -C "$ROOT" --exclude=./.etat --exclude=./.cfg --exclude=./.faux-sudo -cf - . 2>/dev/null | tar -C "$CODE" -xf -
+lister() { find "$CODE" -printf '%p %y %s %T@\n' | sort; }
+AVANT=$(lister)
+bash -c "source '$CODE/AcmeFrag.sh'; load_modules; set +e
+    load_modules() { config_set_defaults; }   # déjà chargés : main ne les recharge pas (il écraserait les bouchons)
+    ensure_root() { :; }; apply_qos() { :; }; run_security_checks() { return 0; }; monitor_wanted() { return 1; }
+    scan_filesystem() { printf '%s\n' \"\$CSV_HEADER\" > \"\$2\"; }; display_free_space_status() { :; }
+    export XDG_STATE_HOME='$ST/xdg' XDG_RUNTIME_DIR='$ST/run'
+    main --auto --dry-run '$ST/cible'" > "$ST/main.out" 2>&1
+sleep 0.3
+check "nothing_written_in_code_dir : le lancement a eu lieu (journal dans l'état)" test -s "$ST/xdg/acmefrag/reports/acmefrag_$(date +%Y-%m-%d).log"
+check "nothing_written_in_code_dir : CSV dans <état>/reports" test -f "$ST/xdg/acmefrag/reports/fragmentation_$(date +%Y-%m-%d).csv"
+check "nothing_written_in_code_dir : dossier d'état en 0700" eq "$(stat -c %a "$ST/xdg/acmefrag")" 700
+check "nothing_written_in_code_dir : aucun fichier créé ni modifié dans le dossier du code" eq "$(lister)" "$AVANT"
+check "nothing_written_in_code_dir : pas de dossier reports dans le code" not test -e "$CODE/reports"
+check "verrou : dans le dossier d'exécution, pas dans le dossier d'état" test -f "$ST/run/acmefrag.lock"
+rm -rf "$CODE"
 
 echo "isolation"
 check "aucun appel à sudo pendant les tests" eq "$(cat "$SUDO_LOG")" ""

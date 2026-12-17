@@ -57,7 +57,7 @@ sudo chown -R root:root /usr/local/lib/acmefrag && sudo chmod -R go-w /usr/local
 sudo ln -sf /usr/local/lib/acmefrag/AcmeFrag.sh /usr/local/bin/acmefrag
 ```
 
-Les rapports sont alors dans `/usr/local/lib/acmefrag/reports` (ou `REPORT_DIR` dans `/etc/acmefrag/acmefrag.conf`, par exemple `/var/lib/acmefrag`) : ils doivent appartenir à root, l'utilisateur sudo n'étant plus de confiance.
+Rien n'est écrit dans le dossier du code. Lancé par root sans `SUDO_USER` (cron), AcmeFrag écrit dans `/var/log/acmefrag` (verrou : `/run/acmefrag.lock`). Lancé par `sudo`, il utilise le dossier d'état de l'utilisateur sudo seulement si root peut y écrire sans risque (l'installation appartient à l'utilisateur sudo, qui est alors de confiance) ; sinon il se replie sur `/var/log/acmefrag` avec un avertissement. Ces dossiers (et `REPORT_DIR`) doivent appartenir à root ou à un compte de confiance.
 
 Limite connue : un compte qui peut écrire dans la cible (un autre processus) peut encore remplacer un fichier par un lien symbolique dans l'instant qui sépare le dernier contrôle du lancement de `xfs_fsr` ou `e4defrag`. Ces outils ne modifient pas le contenu des fichiers qu'ils traitent.
 
@@ -111,7 +111,7 @@ d. Basculer le dry-run · q. Quitter
 acmefrag /srv/data --sante
 ```
 
-Une sonde `smartctl -n standby -i` (boîtier externe, passerelle SATA : repli automatique sur `-d sat`) puis une lecture `smartctl -n standby -H -i -A -l error` : **aucun auto-test**, et un disque en veille n'est pas réveillé (mesure reportée). Chaque mesure est ajoutée à `REPORT_DIR/sante/<numéro de série>.tsv` (bilan, attributs 1, 5, 9, 187, 188, 194, 196, 197, 198, 199, erreurs ATA) et comparée à la précédente, avec l'évolution « avant → après ».
+Une sonde `smartctl -n standby -i` (boîtier externe, passerelle SATA : repli automatique sur `-d sat`) puis une lecture `smartctl -n standby -H -i -A -l error` : **aucun auto-test**, et un disque en veille n'est pas réveillé (mesure reportée). Chaque mesure est ajoutée à `<état>/health/<numéro de série>.tsv` (bilan, attributs 1, 5, 9, 187, 188, 194, 196, 197, 198, 199, erreurs ATA) et comparée à la précédente, avec l'évolution « avant → après ».
 
 Alertes (code `6`) :
 - bilan SMART différent de `PASSED` : au **changement** seulement (un FAILED déjà signalé est rappelé « connu » au journal, pour que les vraies aggravations ne soient pas noyées) ;
@@ -163,7 +163,7 @@ Une clé inconnue ou une ligne mal formée donne un avertissement avec le fichie
 | `DEFAULT_TOP_LIMIT` / `DEFAULT_MIN_EXTENTS` | `10` / `2` | Mode auto |
 | `MIN_FILE_AGE_MIN` | `60` | Ignore les fichiers modifiés récemment |
 | `SCAN_EXCLUDES` | `*.tmp *.part *.parts *.crdownload` | Motifs exclus (inutile d'y exclure un dossier de liens : c'est l'inode qui fait foi, un lien devenu le seul nom restant est traité normalement) |
-| `REPORT_DIR` / `REPORT_MAX_AGE_DAYS` | `<dossier d'AcmeFrag>/reports` / `30` | Rapports CSV, journaux et historique santé (chemin absolu) |
+| `REPORT_DIR` / `REPORT_MAX_AGE_DAYS` | `<état>/reports` / `30` | Rapports CSV et journaux (chemin absolu). `<état>` : `${XDG_STATE_HOME:-~/.local/state}/acmefrag` (celui de `SUDO_USER` sous sudo), ou `/var/log/acmefrag` pour root sans `SUDO_USER`. L'historique santé est dans `<état>/health/` (dérivé, non réglable) ; le verrou dans `${XDG_RUNTIME_DIR:-/run/user/UID}/acmefrag.lock` (`/run/acmefrag.lock` pour root), à défaut dans `<état>`. Dossiers créés en `0700`. L'ancien dossier `reports/` du code n'est plus utilisé (ni migré, ni supprimé : un avertissement le signale) |
 | `QOS_ENABLE` / `QOS_NICE` / `QOS_IO_CLASS` | `true` / `19` / `3` (idle) | Bridage |
 | `MONITOR_ENABLE` / `MONITOR_INTERVAL_SEC` | `true` / `30` | Surveillance |
 | `SMART_BAD_SECTOR_THRESHOLD` / `..._DRIFT_THRESHOLD` | `50` / `5` | Secteurs réalloués (absolu / dérive) : surveillance, et refus de défragmenter au-delà du seuil absolu (`0` = critère désactivé) |
@@ -179,7 +179,7 @@ Priorité, de la plus faible à la plus forte : défauts < `/etc/acmefrag/acmefr
 
 ## 📊 Rapport CSV
 
-`reports/fragmentation_AAAA-MM-JJ.csv`, séparateur **tabulation** (les noms de fichiers contiennent volontiers des `;`), trié par extents puis taille décroissants :
+`<état>/reports/fragmentation_AAAA-MM-JJ.csv`, séparateur **tabulation** (les noms de fichiers contiennent volontiers des `;`), trié par extents puis taille décroissants :
 
 ```
 Octets	Extents	Taille	Chemin
@@ -193,7 +193,7 @@ Une ligne par **inode** : un fichier à plusieurs noms (liens physiques, par exe
       Fichiers multi-noms : 12 (38.5G partagés) · liens ignorés : 15
 ```
 
-Le journal complet de chaque session est dans `reports/acmefrag_AAAA-MM-JJ.log`.
+Le journal complet de chaque session est dans `<état>/reports/acmefrag_AAAA-MM-JJ.log`.
 
 ---
 

@@ -9,3 +9,7 @@
 - New options `--config FILE` (replaces both files) and `--print-config` (every value with its origin).
 - Booleans accept `true|false|yes|no|1|0`.
 - When run as root, an untrusted user file is skipped with a warning; the system file and `--config` file still exit with code 8.
+- Logs, reports, health history and the lock no longer live in the code directory. State directory: `${XDG_STATE_HOME:-~/.local/state}/acmefrag` (the `SUDO_USER` one under sudo, only if root can safely write there; otherwise a warning and a fallback to `/var/log/acmefrag`), or `/var/log/acmefrag` for root without `SUDO_USER` (cron). The default `REPORT_DIR` is `<state>/reports`.
+- The health history moves from `REPORT_DIR/sante/` to `<state>/health/` (derived from the state directory, not configurable).
+- The lock is the file `${XDG_RUNTIME_DIR:-/run/user/UID}/acmefrag.lock` (`/run/acmefrag.lock` for root; `<state>/acmefrag.lock` if the runtime directory is missing, never `/tmp`). A symbolic link in its place is refused (exit 8). Exit code 4 is unchanged.
+- State and report directories are created with mode `0700`. The old `reports/` directory next to the code is no longer used; it is neither migrated nor deleted, and a warning mentions it while it exists.

@@ -54,7 +54,10 @@ config_set_defaults() {
     SCAN_EXCLUDES=('*.tmp' '*.part' '*.parts' '*.crdownload')
 
     # --- Rapports ------------------------------------------------------------------
-    REPORT_DIR="${ACMEFRAG_HOME}/reports"   # CSV + journaux
+    # CSV + journaux. Vide = <état>/reports, résolu après la lecture des fichiers
+    # (AcmeFrag.sh : resolve_state_paths) ; <état> = ${XDG_STATE_HOME:-~/.local/state}/acmefrag
+    # (celui de SUDO_USER sous sudo), ou /var/log/acmefrag pour root sans SUDO_USER.
+    REPORT_DIR=""
     REPORT_MAX_AGE_DAYS=30
 
     # --- Protection SSD ------------------------------------------------------------
@@ -83,7 +86,7 @@ config_set_defaults() {
     AUTO_STOP_ON_ALERT=true
 
     # --- Santé du disque (--sante et garde-fou avant défragmentation) --------------
-    # Lecture SMART passive (aucun auto-test). Historique : REPORT_DIR/sante/<n° de série>.tsv
+    # Lecture SMART passive (aucun auto-test). Historique : <état>/health/<n° de série>.tsv
     # Alerte si : bilan différent de PASSED (au changement), hausse des attributs 5, 196,
     # 197, 198, 199 ou des erreurs ATA, température au-dessus du seuil ci-dessous.
     # La défragmentation est refusée si le bilan est autre que PASSED (aujourd'hui, ou à une
@@ -129,7 +132,7 @@ validate_config() {
         err "QOS_IO_CLASS doit valoir 1, 2 ou 3"; errors=$((errors + 1))
     fi
     [[ "$REPORT_DIR" == / ]] || REPORT_DIR="${REPORT_DIR%/}"
-    if [[ "$REPORT_DIR" != /* ]]; then
+    if [[ -n "$REPORT_DIR" && "$REPORT_DIR" != /* ]]; then
         err "REPORT_DIR doit être un chemin absolu (valeur : '$REPORT_DIR')"; errors=$((errors + 1))
     fi
     for var in ALLOW_ROOT_FS ALLOW_SSD_DEFRAG QOS_ENABLE MONITOR_ENABLE AUTO_STOP_ON_ALERT DRY_RUN FORCE_SSD FORCE_HEALTH; do

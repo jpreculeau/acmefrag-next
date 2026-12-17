@@ -101,6 +101,77 @@ unset _f
 source "${ACMEFRAG_HOME}/lib/common.sh"
 
 # ==============================================================================
+# CHEMINS D'ÉTAT — journaux, rapports, historique santé et verrou vivent hors du
+# dossier du code (qui peut être en lecture seule, ou appartenir à un autre compte).
+# ==============================================================================
+# Pose STATE_DIR (dossier d'état) et STATE_NOTE (raison d'un repli, sinon vide) :
+#   - hors root : ${XDG_STATE_HOME:-~/.local/state}/acmefrag ;
+#   - root sans SUDO_USER (cron, service) : /var/log/acmefrag ;
+#   - root avec SUDO_USER : le dossier de cet utilisateur (dossier personnel lu
+#     par getent : l'environnement de root après sudo n'est pas le sien), seulement
+#     si root peut y écrire sans risque — même règle que pour les rapports
+#     (l'ancêtre existant le plus proche est contrôlé AVANT toute création) ;
+#     sinon repli sur /var/log/acmefrag, avec la raison dans STATE_NOTE.
+# ACMEFRAG_STATE_DIR (essais seulement, comme ACMEFRAG_USER_CONF) impose le dossier ;
+# les contrôles de confiance de require_state_dirs s'y appliquent quand même.
+_state_resolve() {
+    local home base d
+    STATE_NOTE=""
+    if [[ "${ACMEFRAG_STATE_DIR:-}" == /* ]]; then STATE_DIR="$ACMEFRAG_STATE_DIR"; return 0; fi
+    if ! is_root; then
+        if [[ "${XDG_STATE_HOME:-}" == /* ]]; then STATE_DIR="${XDG_STATE_HOME%/}/acmefrag"
+        elif [[ "${HOME:-}" == /* ]]; then STATE_DIR="${HOME%/}/.local/state/acmefrag"
+        else STATE_DIR=""; fi
+        return 0
+    fi
+    STATE_DIR=/var/log/acmefrag
+    [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] || return 0
+    home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6) || home=""
+    if [[ "$home" != /* ]]; then
+        STATE_NOTE="dossier personnel de $SUDO_USER introuvable"
+        return 0
+    fi
+    base="${home%/}/.local/state/acmefrag"
+    d="$base"
+    while [[ ! -e "$d" ]]; do d="${d%/*}"; d="${d:-/}"; done
+    if [[ "$d" == "$base" ]]; then
+        root_may_use "$d" && { STATE_DIR="$base"; return 0; }
+    else
+        root_may_use "$d" parent && { STATE_DIR="$base"; return 0; }
+    fi
+    STATE_NOTE="$base non utilisé : $d $UNTRUSTED_WHY"
+}
+
+# Dossier d'état, sur la sortie standard
+state_dir() { local STATE_DIR STATE_NOTE; _state_resolve; printf '%s\n' "$STATE_DIR"; }
+
+# Après la configuration : résout STATE_DIR et le défaut de REPORT_DIR
+# (<état>/reports) ; avertit d'un repli et de l'ancien dossier reports du code.
+resolve_state_paths() {
+    _state_resolve
+    [[ -z "$STATE_NOTE" ]] || _config_warn "dossier d'état : repli sur $STATE_DIR ($STATE_NOTE)"
+    if [[ -z "$REPORT_DIR" && -n "$STATE_DIR" ]]; then
+        REPORT_DIR="${STATE_DIR}/reports"
+        CONFIG_ORIGIN[REPORT_DIR]=default
+    fi
+    if [[ -d "${ACMEFRAG_HOME}/reports" && "$REPORT_DIR" != "${ACMEFRAG_HOME}/reports" ]]; then
+        _config_warn "${ACMEFRAG_HOME}/reports n'est plus utilisé (rapports dans ${REPORT_DIR:-?}) ; ses anciens fichiers ne sont ni migrés ni supprimés"
+    fi
+    return 0
+}
+
+# Fichier du verrou : dossier d'exécution (/run pour root, sinon
+# ${XDG_RUNTIME_DIR:-/run/user/<uid>}) ; à défaut, le dossier d'état. Jamais /tmp.
+lock_path() {
+    local rt
+    if is_root; then rt=/run
+    elif [[ "${XDG_RUNTIME_DIR:-}" == /* ]]; then rt="${XDG_RUNTIME_DIR%/}"
+    else rt="/run/user/${UID}"; fi
+    if [[ -d "$rt" ]]; then printf '%s/acmefrag.lock\n' "$rt"
+    else printf '%s/acmefrag.lock\n' "${STATE_DIR%/}"; fi
+}
+
+# ==============================================================================
 # AIDE
 # ==============================================================================
 print_help() {
@@ -148,8 +219,12 @@ CONFIGURATION
     (config.sh), /etc/acmefrag/acmefrag.conf, fichier de l'utilisateur
     (\${XDG_CONFIG_HOME:-~/.config}/acmefrag/acmefrag.conf ; celui de
     SUDO_USER sous sudo), variables ACMEFRAG_<CLE>, options. Rapports et
-    journaux : REPORT_DIR (défaut : ${ACMEFRAG_HOME}/reports). sudo efface en
-    général les variables d'environnement. L'ancien local.conf n'est plus lu.
+    journaux : REPORT_DIR (défaut : <état>/reports), où <état> est
+    \${XDG_STATE_HOME:-~/.local/state}/acmefrag (celui de SUDO_USER sous sudo),
+    ou /var/log/acmefrag pour root sans SUDO_USER ; historique santé : <état>/health ;
+    verrou : \${XDG_RUNTIME_DIR:-/run/user/UID}/acmefrag.lock (/run/acmefrag.lock pour
+    root). sudo efface en général les variables d'environnement. L'ancien local.conf
+    n'est plus lu.
 
 SÉCURITÉS
     Refus si : cible sur le FS racine (bind mount compris), FS non XFS/EXT4,
@@ -159,7 +234,7 @@ SÉCURITÉS
     attente, réalloués au-delà de SMART_BAD_SECTOR_THRESHOLD ou en hausse sur
     SMART_GUARD_DAYS jours d'historique --sante (sauf --force-sante ;
     avertissement seul en --dry-run). En root : refus du code, de la
-    configuration ou du dossier de rapports qui n'appartiennent pas à un compte
+    configuration ou du dossier d'état et de rapports qui n'appartiennent pas à un compte
     de confiance (root, ou l'utilisateur sudo si AcmeFrag lui appartient) ou
     qu'un autre compte peut modifier (code 8). Fichiers modifiés depuis moins de
     MIN_FILE_AGE_MIN minutes, liens symboliques et chemins hors de la cible
@@ -270,17 +345,21 @@ cleanup() {
     give_reports_back
 }
 
-# Lancé via sudo : rendre à l'utilisateur les rapports créés en root, seulement
+# Lancé via sudo : rendre à l'utilisateur ce que root a créé dans son dossier
+# d'état (rapports, historique santé) et dans son dossier de rapports, seulement
 # s'il est de confiance et dans un dossier qui est déjà le sien et que root a
 # accepté (jamais récursif, jamais à travers un lien).
 give_reports_back() {
-    local uid
-    is_uint "${SUDO_UID:-}" && [[ -d "${REPORT_DIR:-}" && ! -L "$REPORT_DIR" ]] || return 0
+    local uid d
+    is_uint "${SUDO_UID:-}" || return 0
     read -r uid _ < <(trusted_owner)
-    [[ "$uid" == "$SUDO_UID" && "$(stat -c %u -- "$REPORT_DIR")" == "$SUDO_UID" ]] || return 0
-    root_may_use "$REPORT_DIR" || return 0
-    find "$REPORT_DIR" -maxdepth 2 ! -uid "$SUDO_UID" \( -type f -o -type d \) \
-        -exec chown -h -- "${SUDO_UID}:${SUDO_GID:-$SUDO_UID}" {} + 2>/dev/null || true
+    [[ "$uid" == "$SUDO_UID" ]] || return 0
+    for d in "${STATE_DIR:-}" "${REPORT_DIR:-}"; do
+        [[ -n "$d" && -d "$d" && ! -L "$d" && "$(stat -c %u -- "$d")" == "$SUDO_UID" ]] || continue
+        root_may_use "$d" || continue
+        find "$d" -maxdepth 2 ! -uid "$SUDO_UID" \( -type f -o -type d \) \
+            -exec chown -h -- "${SUDO_UID}:${SUDO_GID:-$SUDO_UID}" {} + 2>/dev/null || true
+    done
 }
 
 # Erreur non prévue (trap ERR) : la signaler et sortir en 1, quel que soit le code
@@ -298,11 +377,17 @@ on_interrupt() {
     exit "$1"
 }
 
-# Verrou : une seule instance par dossier de rapports (cron + manuel). Pris sur
-# le dossier lui-même, ouvert en lecture : aucun fichier créé ni tronqué en root.
+# Verrou : une seule instance par session de travail (cron + manuel), pris sur
+# lock_path (dossier d'exécution, 0600, jamais tronqué). Lien symbolique refusé :
+# root y ouvrirait la cible.
 acquire_lock() {
+    local lock old_umask
     command -v flock >/dev/null 2>&1 || die "$EXIT_ERROR" "flock introuvable (paquet util-linux)."
-    exec {LOCK_FD}< "$REPORT_DIR"
+    lock=$(lock_path)
+    [[ -L "$lock" ]] && die "$EXIT_UNTRUSTED" "Verrou refusé (lien symbolique) : $lock"
+    old_umask=$(umask); umask 077
+    exec {LOCK_FD}>> "$lock" || { umask "$old_umask"; die "$EXIT_ERROR" "Verrou illisible : $lock"; }
+    umask "$old_umask"
     flock -n "$LOCK_FD" || die "$EXIT_LOCKED" "Une autre instance d'AcmeFrag est en cours."
 }
 
@@ -348,7 +433,7 @@ run_health_mode() {
         _health_unavailable "cible $target absente ou disque non monté"
         exit "$EXIT_HEALTH_UNAVAILABLE"
     fi
-    require_report_dir
+    require_state_dirs
     trap cleanup EXIT
     run_health_check "$target" || rc=$?
     exit "$rc"
@@ -368,25 +453,41 @@ resolve_target() {
     readlink -f -- "$target" 2>/dev/null || printf '%s\n' "$target"
 }
 
-# Dossier des rapports, créé au besoin ; refusé si un autre compte peut y
-# substituer des fichiers (root y écrit : verrou, journal, CSV, historique).
-# L'ancêtre existant est contrôlé AVANT de créer quoi que ce soit ; dans un
-# dossier de l'utilisateur sudo, le dossier neuf lui est donné (ses rapports
-# lui seront rendus).
-require_report_dir() {
-    local d="$REPORT_DIR" parent="${REPORT_DIR%/*}"
-    while [[ ! -e "$d" ]]; do d="${d%/*}"; d="${d:-/}"; done
-    if [[ "$d" != "$REPORT_DIR" ]]; then
-        root_may_use "$d" parent || die "$EXIT_UNTRUSTED" "Dossier de rapports refusé : $d $UNTRUSTED_WHY."
+# Crée le dossier $1 (et ses parents manquants) en 0700. Dans un dossier de
+# l'utilisateur sudo, chaque dossier neuf lui est donné (root ne garde rien dans
+# son dossier personnel : ses rapports et son historique lui seront rendus).
+_make_private_dir() {
+    local d="$1" top="$1" rest comp cur
+    local -a own=() comps=()
+    while [[ ! -e "$top" ]]; do top="${top%/*}"; top="${top:-/}"; done
+    if is_uint "${SUDO_UID:-}" && [[ "$(stat -c %u -- "$top")" == "$SUDO_UID" ]]; then
+        own=(-o "$SUDO_UID" -g "${SUDO_GID:-$SUDO_UID}")
     fi
-    if [[ ! -e "$REPORT_DIR" ]]; then
-        if is_uint "${SUDO_UID:-}" && [[ -d "${parent:-/}" && "$(stat -c %u -- "${parent:-/}")" == "$SUDO_UID" ]]; then
-            install -d -m 0755 -o "$SUDO_UID" -g "${SUDO_GID:-$SUDO_UID}" -- "$REPORT_DIR"
-        else
-            mkdir -p -- "$REPORT_DIR"
+    rest="${d#"$top"}"; rest="${rest#/}"; cur="${top%/}"
+    IFS=/ read -ra comps <<< "$rest"
+    for comp in "${comps[@]}"; do
+        cur="$cur/$comp"
+        install -d -m 0700 "${own[@]}" -- "$cur"
+    done
+}
+
+# Dossier d'état et dossier des rapports, créés au besoin ; refusés si un autre
+# compte peut y substituer des fichiers (root y écrit : verrou de repli, journal,
+# CSV, historique). L'ancêtre existant est contrôlé AVANT de créer quoi que ce
+# soit.
+require_state_dirs() {
+    local d top
+    [[ -n "${STATE_DIR:-}" && -n "${REPORT_DIR:-}" ]] \
+        || die "$EXIT_ERROR" "Dossier d'état indéterminé (HOME absent ?) : définissez XDG_STATE_HOME ou REPORT_DIR."
+    for d in "$STATE_DIR" "$REPORT_DIR"; do
+        top="$d"
+        while [[ ! -e "$top" ]]; do top="${top%/*}"; top="${top:-/}"; done
+        if [[ "$top" != "$d" ]]; then
+            root_may_use "$top" parent || die "$EXIT_UNTRUSTED" "Dossier refusé : $top $UNTRUSTED_WHY."
+            _make_private_dir "$d"
         fi
-    fi
-    root_may_use "$REPORT_DIR" || die "$EXIT_UNTRUSTED" "Dossier de rapports refusé : $REPORT_DIR $UNTRUSTED_WHY."
+        root_may_use "$d" || die "$EXIT_UNTRUSTED" "Dossier refusé : $d $UNTRUSTED_WHY."
+    done
 }
 
 main() {
@@ -402,6 +503,7 @@ main() {
     fi
     config_load "$CLI_CONFIG"
     apply_cli_overrides
+    resolve_state_paths
     validate_config || die "$EXIT_USAGE" "Configuration invalide"
     if [[ -n "$CLI_PRINT_CONFIG" ]]; then config_print; exit "$EXIT_OK"; fi
 
@@ -420,7 +522,7 @@ main() {
     mode=$(resolve_mode)
     target=$(resolve_target "$mode")
 
-    require_report_dir
+    require_state_dirs
     csv="${REPORT_DIR}/fragmentation_$(date +%Y-%m-%d).csv"
     logf="${REPORT_DIR}/acmefrag_$(date +%Y-%m-%d).log"
     # `tee` est lancé AVANT le verrou pour ne pas en hériter (il survit un instant au script).

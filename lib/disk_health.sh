@@ -97,12 +97,12 @@ _health_read() {
 }
 
 # Historique du disque de numéro de série $1 (déjà assaini ; redit par défense)
-_health_file() { printf '%s/sante/%s.tsv\n' "$REPORT_DIR" "${1//[^A-Za-z0-9._-]/_}"; }
+_health_file() { printf '%s/health/%s.tsv\n' "$STATE_DIR" "${1//[^A-Za-z0-9._-]/_}"; }
 
 # Le script tourne en root dans un dossier de l'utilisateur : refuser tout lien
-# symbolique sur le chemin de l'historique (dossier de rapports, sante/, fichier).
+# symbolique sur le chemin de l'historique (dossier d'état, health/, fichier).
 _health_path_safe() {
-    [[ ! -L "$REPORT_DIR" && ! -L "${1%/*}" && ! -L "$1" ]]
+    [[ ! -L "$STATE_DIR" && ! -L "${1%/*}" && ! -L "$1" ]]
 }
 
 # Dernier état enregistré (sans la date), vide s'il n'y en a pas
@@ -130,7 +130,7 @@ _health_baseline() {
 # Ajoute l'état $2 à l'historique $1 (en-tête à la création)
 _health_record() {
     local file="$1" state="$2" fd
-    _health_path_safe "$file" && mkdir -p -- "${file%/*}" && _health_path_safe "$file" || return 1
+    _health_path_safe "$file" && ( umask 077; mkdir -p -- "${file%/*}" ) && _health_path_safe "$file" || return 1
     exec {fd}>>"$file" || return 1
     flock -w 10 "$fd" || { exec {fd}>&-; return 1; }
     if [[ ! -s "$file" ]]; then
