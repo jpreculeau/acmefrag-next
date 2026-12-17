@@ -95,6 +95,8 @@ acmefrag /srv/data -s 0 -t 50 --auto   # filtre désactivé, 50 fichiers
 
 La langue des messages est celle de `--lang`, sinon de la variable d'environnement `ACMEFRAG_LANG`, sinon de `LC_ALL`, `LC_MESSAGES` ou `LANG` (première valeur non vide) : `en…` donne l'anglais, tout le reste (`fr`, `C`, `POSIX`, `de_DE`, vide) le français. Sous `sudo`, la langue résolue chez l'utilisateur est transmise en `--lang`. Les messages sont dans `locale/fr.msg` et `locale/en.msg` (lignes `clé=format`, jamais sourcées) ; l'aide est dans `locale/help.fr.txt` et `locale/help.en.txt`. Ce qu'un programme externe peut lire ne change pas avec la langue : la dernière ligne `BILAN SANTÉ : …` de `--health` reste en français, ainsi que l'en-tête du CSV, les niveaux du journal et les codes de sortie.
 
+Avec `--format json`, la sortie standard ne porte qu'une ligne : un objet JSON (bilan du passage, ou de `--health`), identique dans les deux langues ; tout le reste de l'affichage passe sur la sortie d'erreur, et le mode devient non interactif (`--interactive` est refusé, code `2`). Clés, types et énumérations : [docs/json.fr.md](docs/json.fr.md) ([English](docs/json.md)).
+
 Les anciens noms français (`--seuil`, `--sante`, `--force-sante`, `--aide`) restent acceptés. Un argument inconnu, une valeur manquante ou invalide sort avec le code `2`, sans rien faire. `-q` et `-v` ensemble sont refusés de la même façon (code `2`).
 
 La cible peut être le point de montage ou n'importe quel dossier à l'intérieur.
@@ -227,6 +229,7 @@ lib/defrag_functions.sh     Défragmentation mesurée (xfs_fsr / e4defrag)
 lib/display_functions.sh    Classement, bilans, santé de l'espace libre
 lib/maintenance_functions.sh Menu interactif
 docs/exit-codes.md         Codes de sortie (EN) ; docs/exit-codes.fr.md (FR)
+docs/json.md               Bilan JSON, `--format json` (EN) ; docs/json.fr.md (FR)
 tests/run_tests.sh          Tests unitaires (sans root ni disque ; faux smartctl, copie sans local.conf)
 tests/integration.sh        Tests réels sur images XFS/EXT4 en loop (root)
 ```

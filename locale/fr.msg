@@ -26,6 +26,7 @@ err_unknown_option=Option inconnue : %s (voir --help)
 err_n_is_dry_run=« -n » signifie --dry-run ; pour limiter à %s fichiers, utilisez -t %s
 err_one_target=Un seul dossier cible accepté (%s, %s)
 err_q_v_exclusive=-q et -v s'excluent
+err_json_interactive=--format json est non interactif : utilisez --auto, --dry-run ou --health (pas --interactive)
 err_extra_args=Arguments en trop : %s
 err_no_target=Aucune cible : passez un DOSSIER ou définissez DEFAULT_TARGET dans la configuration (voir --help)
 warn_default_target_unavailable=Cible par défaut indisponible : %s

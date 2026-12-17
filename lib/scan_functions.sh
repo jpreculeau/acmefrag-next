@@ -94,8 +94,9 @@ _scan_rows() {
             ($2 in size) { print size[$2], $1, human(size[$2]), $2 }' - "$list"
 }
 
-# Noms ignorés par le dernier scan (autres noms d'un inode déjà mesuré)
-SCAN_LINKS_SKIPPED=0
+# Noms ignorés par le dernier scan (autres noms d'un inode déjà mesuré), fichiers
+# analysés, inodes à plusieurs noms : lus par le bilan JSON (--format json)
+SCAN_LINKS_SKIPPED=0 SCAN_TOTAL=0 SCAN_MULTI=0
 
 # Messages d'erreur de filefrag ($1 = fichier) : au journal en DEBUG (50 premiers,
 # sans séquence de terminal), un résumé à partir de -v ; la console par défaut
@@ -141,6 +142,9 @@ scan_filesystem() {
     done < "$links"
     _scan_report_errors "$errs"
     total=$(scan_stat total "$stats")
+    SCAN_TOTAL=$total SCAN_MULTI=$multi
+    is_uint "$SCAN_TOTAL" || SCAN_TOTAL=0
+    is_uint "$SCAN_MULTI" || SCAN_MULTI=0
     if (( multi > 0 )); then   # inodes à plusieurs noms sur le disque (pas forcément tous dans la cible)
         out_detail "$(t detail_multi_names "$multi" "$(human_size "$shared")" "$SCAN_LINKS_SKIPPED")"
     fi

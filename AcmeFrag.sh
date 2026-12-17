@@ -280,6 +280,8 @@ parse_args() {
         shift
     done
     [[ -z "$quiet" || -z "$verbose" ]] || die "$EXIT_USAGE" "$(t err_q_v_exclusive)"
+    # Le bilan JSON est fait pour être lu par un programme : jamais de menu ni de question
+    [[ "$OUTPUT_FORMAT" != json || "$CLI_MODE" != interactive ]] || die "$EXIT_USAGE" "$(t err_json_interactive)"
     if (( $# > 0 )); then
         [[ -z "$CLI_TARGET" && $# -eq 1 ]] || die "$EXIT_USAGE" "$(t err_extra_args "$*")"
         CLI_TARGET="$1"
@@ -299,9 +301,11 @@ apply_cli_overrides() {
     return 0
 }
 
-# Mode effectif : explicite, sinon interactif seulement si stdin est un terminal
+# Mode effectif : explicite, sinon interactif seulement si stdin est un terminal ;
+# jamais interactif avec --format json (non interactif par construction)
 resolve_mode() {
     if [[ -n "$CLI_MODE" ]]; then echo "$CLI_MODE"
+    elif [[ "$OUTPUT_FORMAT" == json ]]; then echo auto
     elif [[ -t 0 ]]; then echo interactive
     else echo auto
     fi
@@ -344,6 +348,17 @@ cleanup() {
     stop_security_monitor 2>/dev/null || true
     (( ${#TMP_FILES[@]} == 0 )) || rm -f -- "${TMP_FILES[@]}"
     give_reports_back
+    # Bilan JSON : ici, une seule fois, avec le vrai code de sortie (refus et erreurs compris)
+    display_json_summary "$rc" 2>/dev/null || true
+}
+
+# --format json : stdout ne doit porter que le bilan. On met de côté la sortie
+# standard d'origine (JSON_FD) et on envoie tout le reste de stdout vers stderr,
+# y compris ce que des outils ou la surveillance écriraient. À appeler après les
+# relances (sudo, nice), qui ne transmettent pas les descripteurs supplémentaires.
+json_stdout_begin() {
+    [[ "$OUTPUT_FORMAT" == json ]] || return 0
+    exec {JSON_FD}>&1 1>&2
 }
 
 # Lancé via sudo : rendre à l'utilisateur ce que root a créé dans son dossier
@@ -433,6 +448,9 @@ load_modules() {
 run_health_mode() {
     local target="${CLI_TARGET:-$DEFAULT_TARGET}" rc=0
     local ignored=""
+    # le bilan JSON est émis par cleanup, même quand la cible est introuvable
+    JSON_KIND=health
+    trap cleanup EXIT
     [[ -n "$CLI_DRY_RUN" ]] && ignored+=" --dry-run"
     [[ -n "$CLI_MODE" ]] && ignored+=" --$CLI_MODE"
     [[ -z "$ignored" ]] || warn "$(t warn_health_ignored "$ignored")"
@@ -442,7 +460,6 @@ run_health_mode() {
         exit "$EXIT_HEALTH_UNAVAILABLE"
     fi
     require_state_dirs
-    trap cleanup EXIT
     run_health_check "$target" || rc=$?
     exit "$rc"
 }
@@ -500,6 +517,7 @@ require_state_dirs() {
 main() {
     local ORIGINAL_ARGS=("$@")
     parse_args "$@"
+    [[ "$OUTPUT_FORMAT" != json ]] || OUT_FD=2     # la console passe sur stderr
     load_modules
     # Avertissements une seule fois : pas avant la relance par sudo
     # (jamais héritée de l'environnement : remise à zéro puis décision)
@@ -524,19 +542,22 @@ main() {
     check_dependencies "${CLI_HEALTH:+health}"      # avant la relance par sudo : échouer ici, pas après le mot de passe
     ensure_root "${ORIGINAL_ARGS[@]}"
     apply_qos "${ORIGINAL_ARGS[@]}"
+    json_stdout_begin
     [[ -n "$CLI_HEALTH" ]] && run_health_mode
 
     local mode target csv qos
     mode=$(resolve_mode)
     target=$(resolve_target "$mode")
 
+    # Dès que la cible est connue, toute sortie (refus, verrou, erreur) donne son bilan JSON
+    JSON_KIND=run JSON_TARGET="$target"
+    trap cleanup EXIT
     require_state_dirs
     csv="${REPORT_DIR}/fragmentation_$(date +%Y-%m-%d).csv"
     # Verrou d'abord : une seconde instance refusée ne doit ni ouvrir ni faire tourner le journal de la première
     acquire_lock
     start_log "${STATE_DIR}/acmefrag.log"
 
-    trap cleanup EXIT
     trap 'on_interrupt "$EXIT_INTERRUPTED"' INT
     trap 'on_interrupt "$EXIT_TERMINATED"' TERM
     trap 'on_error "${LINENO}" "$?" "${BASH_COMMAND}"' ERR

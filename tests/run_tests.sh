@@ -1163,6 +1163,146 @@ done
 check "--health : la ligne de bilan n'est pas sur stderr" not grep -q 'BILAN SANTÉ' "$CO/err"
 check "--health : pas de journal ouvert" test ! -e "$CO/xdg/acmefrag/acmefrag.log"
 
+echo "bilan JSON (--format json)"
+# Validation et lecture par python3 (mode isolé), à défaut jq
+jvalid() { if command -v python3 >/dev/null 2>&1; then python3 -I -c 'import json,sys; json.loads(sys.stdin.buffer.read().decode("utf-8"))'; else jq -e . >/dev/null; fi; }
+# jget a.b : valeur du chemin (chaîne nue, sinon JSON compact) sur stdin
+jget() {
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -I -c 'import json,sys
+d=json.loads(sys.stdin.buffer.read().decode("utf-8"))
+for k in sys.argv[1].split("."): d=d[k]
+sys.stdout.buffer.write((d if isinstance(d,str) else json.dumps(d,separators=(",",":"),ensure_ascii=False)).encode("utf-8"))' "$1"
+    else jq -j ".$1 | if type==\"string\" then . else tojson end"; fi
+}
+jesc() { local o; json_escape_to o "$1"; printf '%s' "$o"; }
+U_FFFD=$'\xef\xbf\xbd'
+check "json_escape : guillemet et antislash" eq "$(jesc 'a"b\c')" 'a\"b\\c'
+check "json_escape : \\n \\r \\t" eq "$(jesc $'a\nb\rc\td')" 'a\nb\rc\td'
+check "json_escape : autres contrôles en \\u00XX" eq "$(jesc $'\x01\x1b\x1f')" '\u0001\u001b\u001f'
+check "json_escape : DEL en \\u007f" eq "$(jesc $'a\x7fb')" 'a\u007fb'
+check "json_escape : C1 (U+0085, U+009F) en \\u00XX" eq "$(jesc $'a\xc2\x85b\xc2\x9fc')" 'a\u0085b\u009fc'
+check "json_escape : U+00A0 et U+00A1 gardés" eq "$(jesc $'\xc2\xa0\xc2\xa1')" $'\xc2\xa0\xc2\xa1'
+check "json_escape : UTF-8 valide inchangé (é € 😀)" eq "$(jesc 'é€😀')" 'é€😀'
+check "json_escape : octet isolé invalide -> U+FFFD" eq "$(jesc $'a\xffb')" "a${U_FFFD}b"
+check "json_escape : séquence tronquée -> U+FFFD par octet" eq "$(jesc $'\xe2\x82')" "${U_FFFD}${U_FFFD}"
+check "json_escape : forme trop longue (C0 80) refusée" eq "$(jesc $'\xc0\x80')" "${U_FFFD}${U_FFFD}"
+check "json_escape : demi-substitut (ED A0 80) refusé" eq "$(jesc $'\xed\xa0\x80')" "${U_FFFD}${U_FFFD}${U_FFFD}"
+check "json_escape : au-delà de U+10FFFF refusé" eq "$(jesc $'\xf4\x90\x80\x80')" "${U_FFFD}${U_FFFD}${U_FFFD}${U_FFFD}"
+check "json_escape : U+10FFFF accepté" eq "$(jesc $'\xf4\x8f\xbf\xbf')" $'\xf4\x8f\xbf\xbf'
+check "json_escape : octet de continuation isolé -> U+FFFD" eq "$(jesc $'\x80x')" "${U_FFFD}x"
+for loc in C C.UTF-8 fr_FR.UTF-8 POSIX; do
+    check "json_escape : même résultat sous LC_ALL=$loc" eq "$(LC_ALL=$loc bash -c "source '$ROOT/lib/output.sh'; json_escape_to o \$'x\"\xc2\x85\xff\xc3\xa9\n'; printf '%s' \"\$o\"")" "x\\\"\\u0085${U_FFFD}é\\n"
+done
+# shellcheck disable=SC2123  # PATH vidé volontairement : seuls les builtins répondent
+check "json_escape : sans fork (aucune commande externe)" eq "$( ( PATH=/nonexistent; json_escape_to o $'a"\xc2\x85\xff'$'\n'; printf '%s' "$o" ) )" "a\\\"\\u0085${U_FFFD}\\n"
+RT_IN=$'q"\\\n\r\t\x01\x7f\xc2\x85é'
+check "json_escape : aller-retour par un analyseur JSON" eq "$(printf '{"x":"%s"}' "$(jesc "$RT_IN")" | jget x)" "$RT_IN"
+json_str_to s $'a"b'; check "json_str_to : entoure de guillemets" eq "$s" '"a\"b"'
+check "clés JSON de santé : une par colonne de l'historique" eq "${#HEALTH_JSON_KEYS[@]}" "${#HEALTH_COLS[@]}"
+
+# Lancements complets (cons_main : stdout dans $CO/out, stderr dans $CO/err)
+rm -rf "$CO/xdg"
+cons_main '' --auto -n -t 50 --format json "$OC/scan"; rc=$?
+check "json_is_single_valid_object : une seule ligne sur stdout" eq "$(wc -l < "$CO/out")" 1
+check "json_is_single_valid_object : un objet JSON valide" jvalid < "$CO/out"
+check "json_is_single_valid_object : code 0" eq "$rc" 0
+check "json : toute la sortie humaine est sur stderr (verdict, étapes)" grep -q '^✓ Terminé' "$CO/err"
+check "json : rien d'humain sur stdout" not grep -q '✓\|Terminé' "$CO/out"
+check "json : clés dans l'ordre du contrat" eq "$(python3 -I -c 'import json,sys; print(",".join(json.load(sys.stdin)))' < "$CO/out")" "version,mode,target,scanned,eligible,defragmented,failed,skipped_links,multi_name_files,exit,log"
+check "json : version = ACMEFRAG_VERSION" eq "$(jget version < "$CO/out")" "$ACMEFRAG_VERSION"
+check "json : mode dry-run" eq "$(jget mode < "$CO/out")" dry-run
+check "json : cible" eq "$(jget target < "$CO/out")" "$OC/scan"
+check "json : fichiers analysés" eq "$(jget scanned < "$CO/out")" 50
+check "json : fichiers éligibles" eq "$(jget eligible < "$CO/out")" 50
+check "json : défragmentés et échecs à 0 en simulation" eq "$(jget defragmented < "$CO/out")/$(jget failed < "$CO/out")" 0/0
+check "json : liens ignorés et multi-noms (nombres)" eq "$(jget skipped_links < "$CO/out")/$(jget multi_name_files < "$CO/out")" 0/0
+check "json : exit 0" eq "$(jget exit < "$CO/out")" 0
+check "json : log = chemin du journal" eq "$(jget log < "$CO/out")" "$CO_LOG"
+cp "$CO/out" "$OC/echantillon-json.out"
+rm -rf "$CO/xdg"
+cons_main 'process_csv_rows() { STAT_OK=2; STAT_FAILED=1; }' --auto --format json "$OC/scan"; rc=$?
+check "json : succès partiel -> code 5, mode auto" eq "$rc/$(jget exit < "$CO/out")/$(jget mode < "$CO/out")" 5/5/auto
+check "json : compteurs de la session" eq "$(jget defragmented < "$CO/out")/$(jget failed < "$CO/out")" 2/1
+rm -rf "$CO/xdg"
+cons_main 'run_security_checks() { err "refus de test"; return 1; }' --auto --format json -n "$OC/scan"; rc=$?
+check "json_refusal : code 10 inchangé" eq "$rc" 10
+check "json_refusal : une seule ligne JSON valide sur stdout" bash -c "[[ \$(wc -l < '$CO/out') -eq 1 ]]" 
+check "json_refusal : objet valide" jvalid < "$CO/out"
+check "json_refusal : exit 10 et compteurs à 0" eq "$(jget exit < "$CO/out")/$(jget scanned < "$CO/out")/$(jget failed < "$CO/out")" 10/0/0
+check "json_refusal : l'erreur reste sur stderr" grep -q '^✗ refus de test$' "$CO/err"
+rm -rf "$CO/xdg"
+cons_main 'monitor_wanted() { return 0; }; start_security_monitor() { :; }; stop_security_monitor() { :; }; process_csv_rows() { STOPPED_BY_MONITOR=true; }; monitor_stop_reason() { echo raison; }' --auto --format json "$OC/scan"; rc=$?
+check "json : arrêt par la surveillance -> exit 11" eq "$rc/$(jget exit < "$CO/out")" 11/11
+rm -rf "$CO/xdg"
+# Verrou déjà pris (code 4) : la cible est connue, le bilan est donc émis
+( exec {lk}>> "$CO/run/acmefrag.lock"; flock -n "$lk"; cons_main '' --auto --format json -n "$OC/scan"; echo "$?" > "$CO/lock.rc" )
+check "json : verrou pris -> code 4, une ligne JSON avec exit 4" eq "$(cat "$CO/lock.rc")/$(jget exit < "$CO/out")/$(wc -l < "$CO/out")" 4/4/1
+rm -f "$CO/run/acmefrag.lock"; rm -rf "$CO/xdg"
+# Erreur d'usage avant la fin de l'analyse des arguments : pas de JSON
+cons_main '' --auto --format json --nope "$OC/scan"; rc=$?
+check "json : erreur d'usage -> code 2, stdout vide" eq "$rc/$(wc -c < "$CO/out")" 2/0
+cons_main '' --format json --interactive "$OC/scan"; rc=$?
+check "json + --interactive -> code 2, stdout vide" eq "$rc/$(wc -c < "$CO/out")" 2/0
+check "json + --interactive : message clair sur stderr" grep -q -- '--format json.*--interactive' "$CO/err"
+cons_main '' --format json --interactive --lang en "$OC/scan"
+check "json + --interactive : message anglais" grep -q 'JSON output is not interactive' "$CO/err"
+# Cible hostile : guillemet, retour à la ligne, antislash, octet C1 ; puis octet invalide
+HOSTILE="$OC/"$'h"q\nz\\\xc2\x85'
+mkdir -p "$HOSTILE"; printf 'x' > "$HOSTILE/exemple-01.bin"; touch -d '2 days ago' "$HOSTILE/exemple-01.bin"
+rm -rf "$CO/xdg"
+cons_main '' --auto -n --format json "$HOSTILE"
+check "json_escapes_hostile_filenames : une ligne, JSON valide" bash -c "[[ \$(wc -l < '$CO/out') -eq 1 ]]" 
+check "json_escapes_hostile_filenames : objet valide" jvalid < "$CO/out"
+check "json_escapes_hostile_filenames : la cible fait l'aller-retour" eq "$(jget target < "$CO/out")" "$HOSTILE"
+check "json_escapes_hostile_filenames : le C1 est écrit en \\u0085" grep -q 'z\\\\\\u0085"' "$CO/out"
+check "json_escapes_hostile_filenames : aucun octet de contrôle brut sur stdout" eq "$(LC_ALL=C grep -c $'[\x01-\x1f\x7f]\|\xc2[\x80-\x9f]' "$CO/out")" 0
+INVALID="$OC/"$'inv\xffalid'
+mkdir -p "$INVALID"
+rm -rf "$CO/xdg"
+cons_main '' --auto -n --format json "$INVALID"
+check "json_invalid_utf8_is_valid_json : objet valide" jvalid < "$CO/out"
+check "json_invalid_utf8_is_valid_json : octet remplacé par U+FFFD" eq "$(jget target < "$CO/out")" "$OC/inv${U_FFFD}alid"
+rm -rf "$HOSTILE" "$INVALID" "$CO/xdg"
+# Même JSON dans les deux langues
+cons_main '' --auto -n -t 50 --format json --lang fr "$OC/scan"; cp "$CO/out" "$CO/json.fr"; rm -rf "$CO/xdg"
+cons_main '' --auto -n -t 50 --format json --lang en "$OC/scan"; cp "$CO/out" "$CO/json.en"
+check "json_same_in_both_languages : stdout identique octet pour octet" cmp -s "$CO/json.fr" "$CO/json.en"
+check "json_same_in_both_languages : stderr, lui, est traduit" grep -q '^✓ Done' "$CO/err"
+rm -rf "$CO/xdg"
+# --health : bilan de santé (smartctl bouchonné, numéro de série haché)
+JS="$ROOT/.json-smart"; mkdir -p "$JS"
+# shellcheck disable=SC2016  # développé par le faux outil
+printf '#!/usr/bin/env bash\ncat "$FAKE_SMART_OUT"\n' > "$JS/smartctl"; chmod +x "$JS/smartctl"
+# jsmart 'sed-E' ... : sortie de smartctl dérivée de la fixture
+jsmart() { local e; cp "$FIX" "$JS/sortie"; for e in "$@"; do sed -i -E "$e" "$JS/sortie"; done; export FAKE_SMART_OUT="$JS/sortie"; }
+export PATH="$JS:$PATH"
+rm -rf "$CO/xdg"; jsmart
+HST2='check_directory_exists() { return 0; }; check_not_root_fs() { return 0; }; disk_device() { echo /dev/fake; }; require_state_dirs() { :; }'
+cons_main "$HST2" --health --format json "$OC/scan"; rc=$?
+check "json_health : code 0, une ligne JSON valide" eq "$rc/$(wc -l < "$CO/out")/$(jvalid < "$CO/out" && echo ok)" 0/1/ok
+check "json_health : clés dans l'ordre du contrat" eq "$(python3 -I -c 'import json,sys; print(",".join(json.load(sys.stdin)))' < "$CO/out")" "health,device_serial_hash,attributes,exit"
+check "json_health : état ok, exit 0" eq "$(jget health < "$CO/out")/$(jget exit < "$CO/out")" ok/0
+check "json_health : numéro de série haché (12 hex de sha256)" eq "$(jget device_serial_hash < "$CO/out")" "$(printf %s TEST123 | sha256sum | cut -c1-12)"
+check "json_health : le numéro de série en clair n'est nulle part" eq "$(grep -c TEST123 "$CO/out")" 0
+check "json_health : attributs (nombres, absents = null)" eq "$(jget attributes < "$CO/out")" '{"overall_assessment":"PASSED","raw_read_error_rate":0,"reallocated_sectors":40,"power_on_hours":12345,"reported_uncorrectable":null,"command_timeout":null,"temperature_celsius":40,"reallocation_events":7,"pending_sectors":0,"offline_uncorrectable":0,"crc_errors":3,"ata_error_count":4}'
+check "json_health : la ligne BILAN SANTÉ passe sur stderr, pas sur stdout" eq "$(grep -c 'BILAN SANTÉ' "$CO/out")/$(grep -c 'BILAN SANTÉ' "$CO/err")" 0/1
+jsmart 's/^(197 .* )0$/\19/'
+cons_main "$HST2" --health --format json "$OC/scan"; rc=$?
+check "json_health : alerte -> état alert, exit 12" eq "$rc/$(jget health < "$CO/out")/$(jget exit < "$CO/out")" 12/alert/12
+check "json_health : attribut en hausse dans le JSON" eq "$(jget attributes.pending_sectors < "$CO/out")" 9
+cons_main "$HST2; _health_read() { return 1; }" --health --format json "$OC/scan"; rc=$?
+check "json_health : mesure impossible -> unavailable, série null, exit 13" eq "$rc/$(jget health < "$CO/out")/$(jget device_serial_hash < "$CO/out")/$(jget exit < "$CO/out")" 13/unavailable/null/13
+check "json_health : attributs tous null sans mesure" eq "$(jget attributes.reallocated_sectors < "$CO/out")" null
+cons_main 'check_directory_exists() { return 1; }' --health --format json /nulle-part; rc=$?
+check "json_health : cible absente -> une ligne JSON, exit 13" eq "$rc/$(wc -l < "$CO/out")/$(jget exit < "$CO/out")" 13/1/13
+rm -rf "$CO/xdg"
+export PATH="$PATH_SANS_FAUX"; unset FAKE_SMART_OUT
+# Mode texte inchangé : pas de JSON, verdict sur stdout
+cons_main '' --auto -n -t 50 "$OC/scan"
+check "texte : stdout inchangé (verdict, aucun JSON)" bash -c "grep -q '^✓ Terminé' '$CO/out' && ! grep -q '^{' '$CO/out'"
+rm -rf "$CO/xdg"
+
 echo "journal : format, rotation, échec d'écriture"
 LG="$ROOT/.logs"; mkdir -p "$LG"
 ( log_init "$LG/f.log"; log_write DEBUG d; log_write INFO i; log_write WARN w; log_write ERROR e$'\n'$'\e'"[31mx" )

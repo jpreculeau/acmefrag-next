@@ -29,6 +29,7 @@ err_unknown_option=Unknown option: %s (see --help)
 err_n_is_dry_run="-n" now means --dry-run; to limit to %s files, use -t %s
 err_one_target=Only one target directory is accepted (%s, %s)
 err_q_v_exclusive=-q and -v are mutually exclusive
+err_json_interactive=JSON output is not interactive: use --auto, --dry-run or --health (not --interactive)
 err_extra_args=Unexpected extra arguments: %s
 err_no_target=No target: pass a DIRECTORY or set DEFAULT_TARGET in the configuration (see --help)
 warn_default_target_unavailable=Default target unavailable: %s

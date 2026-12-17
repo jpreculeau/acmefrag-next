@@ -4,8 +4,8 @@
 #
 # EN: One place for everything the user reads and everything written to the log.
 #     Console (human output) goes to the file descriptor OUT_FD (stdout by
-#     default; the JSON mode will point it at stderr), errors always go to
-#     stderr. Every console message is also written to the log, whatever the
+#     default; with --format json it is stderr, so that stdout carries only the
+#     JSON summary), errors always go to stderr. Every console message is also written to the log, whatever the
 #     verbosity: the log is the full record, the console is the summary.
 #       VERBOSITY 0 (-q)  : errors and the final verdict only
 #       VERBOSITY 1       : steps, warnings, errors, verdict (default)
@@ -23,11 +23,14 @@
 #     lib/i18n.sh). The few fixed words of this module (the labels of the
 #     three-part error, the log note, the log-failure warning) are catalogue keys.
 #     The "step:" and "verdict:" prefixes of log lines are structure, not text.
+#     JSON strings: json_escape_to / json_str_to (below) escape in pure bash, with
+#     no fork, byte by byte under LC_ALL=C: the result is always valid UTF-8 JSON
+#     whatever the locale and the input (file names are hostile data).
 #
 # FR: Un seul endroit pour tout ce que l'utilisateur lit et tout ce qui va au
 #     journal. La console (sortie pour humains) va sur le descripteur OUT_FD
-#     (stdout par défaut ; le mode JSON le dirigera vers stderr), les erreurs
-#     vont toujours sur stderr. Tout message de console va aussi au journal,
+#     (stdout par défaut ; avec --format json c'est stderr, pour que stdout ne
+#     porte que le bilan JSON), les erreurs vont toujours sur stderr. Tout message de console va aussi au journal,
 #     quelle que soit la verbosité : le journal est le récit complet, la console
 #     le résumé.
 #       VERBOSITY 0 (-q)  : erreurs et verdict final seulement
@@ -49,6 +52,10 @@
 #     (libellés de l'erreur en trois parties, note du journal, avertissement de
 #     journal indisponible) sont des clés du catalogue. Les préfixes « step: » et
 #     « verdict: » des lignes du journal sont de la structure, pas du texte.
+#     Chaînes JSON : json_escape_to / json_str_to (plus bas) échappent en bash
+#     pur, sans fork, octet par octet sous LC_ALL=C : le résultat est toujours du
+#     JSON en UTF-8 valide, quelles que soient la locale et l'entrée (les noms de
+#     fichiers sont des données hostiles).
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Jean-Philippe Reculeau — voir LICENSE
@@ -81,6 +88,84 @@ printable_to() {
     _pt="${_pt//[[:cntrl:]]/?}"
     _pt="${_pt//$'\302'[$'\200'-$'\237']/?}"
     printf -v "$1" '%s' "$_pt"
+}
+
+# --- JSON strings / Chaînes JSON ----------------------------------------------
+
+# EN: Sets variable $1 to text $2 escaped for the inside of a JSON string:
+#     \" \\ \n \r \t, every other control U+0000-U+001F, DEL and the C1 controls
+#     U+0080-U+009F as \u00xx; bytes that are not valid UTF-8 (stray, truncated or
+#     overlong sequences, surrogates, above U+10FFFF) become U+FFFD, one per
+#     rejected byte. Valid UTF-8 is kept as is. Pure bash, no fork, the locale is
+#     "C" (bytes) until return. Text without any special byte takes a fast path.
+# FR: Pose la variable $1 au texte $2 échappé pour l'intérieur d'une chaîne JSON :
+#     \" \\ \n \r \t, tout autre contrôle U+0000-U+001F, DEL et les contrôles C1
+#     U+0080-U+009F en \u00xx ; les octets qui ne sont pas de l'UTF-8 valide
+#     (isolés, séquences tronquées ou trop longues, demi-substituts, au-delà de
+#     U+10FFFF) deviennent U+FFFD, un par octet rejeté. L'UTF-8 valide est gardé
+#     tel quel. Bash pur, sans fork, la locale est « C » (octets) jusqu'au retour.
+#     Un texte sans octet spécial prend un chemin rapide.
+json_escape_to() {
+    local LC_ALL=C _s="$2" _o="" _i=0 _len _n _b _lo _hi _need _k _ok _e
+    local _bs=$'\\' _dq='"'
+    if [[ "$_s" != *[![:print:]]* && "$_s" != *"$_dq"* && "$_s" != *"$_bs"* ]]; then
+        printf -v "$1" '%s' "$_s"
+        return 0
+    fi
+    _len=${#_s}
+    while (( _i < _len )); do
+        printf -v _n '%d' "'${_s:_i:1}"
+        if (( _n < 0x80 )); then
+            case "$_n" in
+                34) _o+='\"' ;;
+                92) _o+=$'\\\\' ;;
+                10) _o+='\n' ;;
+                13) _o+='\r' ;;
+                9)  _o+='\t' ;;
+                *)  if (( _n < 0x20 || _n == 0x7f )); then printf -v _e '\\u%04x' "$_n"; _o+="$_e"
+                    else _o+="${_s:_i:1}"; fi ;;
+            esac
+            _i=$((_i + 1)); continue
+        fi
+        # EN: lead byte: continuation count and range of the first continuation byte.
+        # FR: octet de tête : nombre de continuations et plage de la première.
+        _need=0 _lo=0x80 _hi=0xBF
+        if   (( _n >= 0xC2 && _n <= 0xDF )); then _need=1
+        elif (( _n == 0xE0 )); then _need=2 _lo=0xA0
+        elif (( _n == 0xED )); then _need=2 _hi=0x9F
+        elif (( _n >= 0xE1 && _n <= 0xEF )); then _need=2
+        elif (( _n == 0xF0 )); then _need=3 _lo=0x90
+        elif (( _n == 0xF4 )); then _need=3 _hi=0x8F
+        elif (( _n >= 0xF1 && _n <= 0xF3 )); then _need=3
+        fi
+        _ok=0
+        if (( _need > 0 && _i + _need < _len )); then
+            _ok=1
+            for (( _k = 1; _k <= _need; _k++ )); do
+                printf -v _b '%d' "'${_s:_i + _k:1}"
+                if (( _b < _lo || _b > _hi )); then _ok=0; break; fi
+                _lo=0x80 _hi=0xBF
+            done
+        fi
+        if (( _ok == 0 )); then
+            _o+=$'\xef\xbf\xbd'; _i=$((_i + 1)); continue
+        fi
+        if (( _n == 0xC2 )); then
+            printf -v _b '%d' "'${_s:_i + 1:1}"
+            if (( _b < 0xA0 )); then printf -v _e '\\u%04x' "$_b"; _o+="$_e"; _i=$((_i + 2)); continue; fi
+        fi
+        _o+="${_s:_i:_need + 1}"
+        _i=$((_i + _need + 1))
+    done
+    printf -v "$1" '%s' "$_o"
+}
+
+# EN: Sets variable $1 to text $2 as a quoted JSON string.
+# FR: Pose la variable $1 au texte $2 sous forme de chaîne JSON entre guillemets.
+json_str_to() {
+    local _js
+    json_escape_to _js "$2"
+    printf -v "$1" '"%s"' "$_js"
 }
 
 # --- Colour / Couleur ---------------------------------------------------------

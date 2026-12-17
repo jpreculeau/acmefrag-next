@@ -35,17 +35,22 @@ display_top() {
     return 0
 }
 
+# Fichiers éligibles du dernier résumé (bilan JSON)
+SCAN_ELIGIBLE=0
+
 # Résumé d'éligibilité : évite la surprise de « 60 ignorés » après traitement.
 # Une ligne du CSV = un inode : l'espace est compté une fois par fichier, quel
 # que soit son nombre de noms (liens physiques). Une ligne par défaut, le détail
 # à partir de -v.
 display_eligibility_summary() {
     local csv="$1" bytes extents _h _p total=0 eligible=0 space=0
+    SCAN_ELIGIBLE=0
     while IFS=$'\t' read -r bytes extents _h _p; do
         [[ "$extents" == Extents ]] && continue        # en-tête
         total=$((total + 1)); space=$((space + bytes))
         is_eligible "$bytes" "$extents" && eligible=$((eligible + 1))
     done < "$csv"
+    SCAN_ELIGIBLE=$eligible
     if (( INTEL_THRESHOLD_MO == 0 )); then
         out_info "$(t elig_off "$eligible" "$total")"
     else
@@ -110,4 +115,41 @@ display_session_summary() {
     out_detail "$(t sum_links "$SCAN_LINKS_SKIPPED")"
     is_true "$DRY_RUN" && out_detail "$(t sum_simulated "$STAT_SIMULATED")"
     return 0
+}
+
+# --- Bilan JSON (--format json) -----------------------------------------------
+# Une seule ligne, un seul objet, sur JSON_FD (la sortie standard d'origine :
+# main la met de côté et envoie tout le reste de stdout vers stderr). Aucun texte
+# traduit : les clés et les valeurs énumérées sont en anglais, donc identiques
+# dans les deux langues. Schéma : docs/json.md. Émis une seule fois, par cleanup,
+# à chaque sortie dès que la cible est connue (JSON_KIND posé par main).
+JSON_KIND="" JSON_DONE="" JSON_TARGET="" JSON_FD=1
+
+# Écrit le bilan (genre dans JSON_KIND : run ou health ; $1 = code de sortie), une seule fois
+display_json_summary() {
+    [[ "$OUTPUT_FORMAT" == json && -n "$JSON_KIND" && -z "$JSON_DONE" ]] || return 0
+    JSON_DONE=1
+    case "$JSON_KIND" in
+        run)    _json_run_line "$1" ;;
+        health) _json_health_line "$1" ;;
+        *)      return 0 ;;
+    esac
+    printf '%s\n' "$_JSON_LINE" >&"$JSON_FD" || true
+}
+
+# Pose _JSON_LINE : le bilan d'un passage, avec les compteurs connus à cet instant.
+# $1 = code de sortie réel.
+_json_run_line() {
+    local mode=auto v t l k rc="$1"
+    local scanned=$SCAN_TOTAL eligible=$SCAN_ELIGIBLE defragmented=$STAT_OK failed=$STAT_FAILED
+    local links=$SCAN_LINKS_SKIPPED multi=$SCAN_MULTI
+    is_true "$DRY_RUN" && mode=dry-run
+    json_str_to v "$ACMEFRAG_VERSION"; json_str_to t "$JSON_TARGET"
+    if [[ "$LOG_OK" == true && -n "$LOG_FILE" ]]; then json_str_to l "$LOG_FILE"; else l=null; fi
+    # Un compteur illisible (jamais en pratique) vaut 0 : le JSON reste valide
+    for k in scanned eligible defragmented failed links multi rc; do
+        is_uint "${!k}" || printf -v "$k" 0
+    done
+    printf -v _JSON_LINE '{"version":%s,"mode":"%s","target":%s,"scanned":%s,"eligible":%s,"defragmented":%s,"failed":%s,"skipped_links":%s,"multi_name_files":%s,"exit":%s,"log":%s}' \
+        "$v" "$mode" "$t" "$scanned" "$eligible" "$defragmented" "$failed" "$links" "$multi" "$rc" "$l"
 }

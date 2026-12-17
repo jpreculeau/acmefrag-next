@@ -17,6 +17,15 @@ readonly HEALTH_COLS=(bilan "${HEALTH_ATTRS[@]}" ata)
 # Toute hausse de ces colonnes est une alerte
 readonly HEALTH_RISE_ALERT=(5 196 197 198 199 ata)
 # Les libellés des colonnes sont dans le catalogue : clés hl_1, hl_5, … hl_ata.
+# Clés du bilan JSON (--format json), une par colonne de HEALTH_COLS, dans le même
+# ordre : noms anglais en snake_case, documentés dans docs/json.md.
+readonly HEALTH_JSON_KEYS=(overall_assessment raw_read_error_rate reallocated_sectors power_on_hours
+    reported_uncorrectable command_timeout temperature_celsius reallocation_events pending_sectors
+    offline_uncorrectable crc_errors ata_error_count)
+
+# Dernière mesure de run_health_check (numéro de série assaini et état tel que
+# enregistré), lue par le bilan JSON ; vides tant qu'aucune mesure n'a abouti.
+HEALTH_LAST_SERIAL="" HEALTH_LAST_STATE=""
 
 HEALTH_ALERTS=()
 
@@ -222,6 +231,7 @@ run_health_check() {
         *) _health_unavailable smart_unavailable "$dev"; return ;;
     esac
     serial="${rec%%$'\t'*}" state="${rec#*$'\t'}"
+    HEALTH_LAST_SERIAL="$serial" HEALTH_LAST_STATE="$state"
     if [[ "$serial" == NA ]]; then
         # Sans numéro de série, deux disques partageraient un historique : pas de comparaison
         warn "$(t warn_serial_unreadable)"
@@ -243,6 +253,39 @@ run_health_check() {
     $written || { _health_unavailable hu_history_unwritable "$file"; return; }
     t_fr_to msg bilan_ok "${state%%$'\t'*}"
     out_final "$msg"
+}
+
+# Pose _JSON_LINE : le bilan de --health en JSON. $1 = code de sortie. Le numéro de
+# série n'y figure jamais : seulement les 12 premiers caractères hexadécimaux de son
+# SHA-256 (null s'il est inconnu ou si sha256sum manque). Une valeur absente est
+# null, un nombre reste un nombre.
+_json_health_line() {
+    local rc="$1" status=unavailable hash=null h i key val attrs="" sep=""
+    local -a st=()
+    case "$rc" in
+        "$EXIT_OK") status=ok ;;
+        "$EXIT_HEALTH_ALERT") status=alert ;;
+    esac
+    if [[ -n "$HEALTH_LAST_SERIAL" && "$HEALTH_LAST_SERIAL" != NA ]] && command -v sha256sum >/dev/null 2>&1; then
+        h=$(printf '%s' "$HEALTH_LAST_SERIAL" | sha256sum) || h=""
+        h="${h:0:12}"
+        [[ "$h" =~ ^[0-9a-f]{12}$ ]] && hash="\"$h\""
+    fi
+    [[ -z "$HEALTH_LAST_STATE" ]] || IFS=$'\t' read -ra st <<< "$HEALTH_LAST_STATE"
+    for i in "${!HEALTH_COLS[@]}"; do
+        key="${HEALTH_JSON_KEYS[$i]}" val="${st[$i]:-NA}"
+        if (( i == 0 )); then
+            if [[ "$val" == NA ]]; then val=null; else json_str_to val "$val"; fi
+        elif [[ "$val" =~ ^[0-9]+$ ]]; then
+            val="${val#"${val%%[!0]*}"}"; val="${val:-0}"       # pas de zéro initial en JSON
+        else
+            val=null
+        fi
+        attrs+="${sep}\"${key}\":${val}"; sep=","
+    done
+    is_uint "$rc" || rc=1
+    printf -v _JSON_LINE '{"health":"%s","device_serial_hash":%s,"attributes":{%s},"exit":%s}' \
+        "$status" "$hash" "$attrs" "$rc"
 }
 
 # Premier bilan autre que PASSED de l'historique $1, "date<TAB>bilan" (vide si
