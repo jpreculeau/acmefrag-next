@@ -1,0 +1,13 @@
+# Rapports et journaux générés
+reports/
+*.csv
+*.log
+# Réglages machine
+local.conf
+# Sauvegardes / temporaires
+*.bak
+*.tmp
+*.swp
+.idea/
+.vscode/
+.DS_Store
