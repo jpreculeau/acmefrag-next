@@ -286,9 +286,9 @@ check_disk_health() {
     elif is_true "$DRY_RUN"; then
         warn "Disque en mauvaise santé ($reason) : simulation seulement, poursuite"
     elif is_true "$FORCE_HEALTH"; then
-        warn "Disque en mauvaise santé ($reason) : forcé par --force-sante"
+        warn "Disque en mauvaise santé ($reason) : forcé par --force-health"
     else
-        err "Défragmentation refusée : $reason. Sauvegardez ce disque plutôt que d'y écrire massivement (--force-sante pour passer outre)."
+        err "Défragmentation refusée : $reason. Sauvegardez ce disque plutôt que d'y écrire massivement (--force-health pour passer outre)."
         return 1
     fi
     return 0

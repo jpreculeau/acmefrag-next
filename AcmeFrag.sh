@@ -226,7 +226,7 @@ OPTIONS
   -h, --help            Cette aide ;  -V, --version : version
 
 Anciens noms français acceptés : --seuil, --sante, --force-sante, --aide.
-Attention : -n signifiait --top en 4.x ; le nombre de fichiers se règle avec -t.
+-q et -v s'excluent (code 2). -n signifiait --top en 4.x : utilisez -t.
 
 EXEMPLES
   acmefrag /srv/data --dry-run       voir ce qui serait fait
@@ -261,7 +261,7 @@ _need_choice() {  # $1 = option, $2 = valeur, puis les valeurs permises
 }
 
 parse_args() {
-    local quiet="" verbose="" prev=""
+    local quiet="" verbose="" prev="" vt=""
     while (( $# > 0 )); do
         case "$1" in
             -h|--help|--aide)   print_help; exit "$EXIT_OK" ;;
@@ -275,16 +275,16 @@ parse_args() {
             --no-monitor)       CLI_NO_MONITOR=true ;;
             --no-qos)           CLI_NO_QOS=true ;;
             --config)           [[ -n "${2:-}" ]] || die "$EXIT_USAGE" "--config attend un fichier"
-                                CLI_CONFIG="$2"; shift ;;
+                                CLI_CONFIG="$2"; shift; vt=1 ;;
             --print-config)     CLI_PRINT_CONFIG=true ;;
             -q|--quiet)         quiet=true; VERBOSITY=0 ;;
             -v|--verbose)       verbose=true; VERBOSITY=$(( VERBOSITY < 1 ? 2 : VERBOSITY + 1 )) ;;
             --no-color)         CLI_NO_COLOR=true ;;
-            --lang)             _need_choice "$1" "${2:-}" fr en; UI_LANG="$2"; shift ;;
-            --format)           _need_choice "$1" "${2:-}" text json; OUTPUT_FORMAT="$2"; shift ;;
-            -s|--threshold|--seuil) _need_uint "$1" "${2:-}"; CLI_SEUIL="$2"; shift ;;
-            -t|--top)           _need_uint "$1" "${2:-}"; CLI_TOP="$2"; shift ;;
-            -e|--min-extents)   _need_uint "$1" "${2:-}"; CLI_MIN_EXT="$2"; shift ;;
+            --lang)             _need_choice "$1" "${2:-}" fr en; UI_LANG="$2"; shift; vt=1 ;;
+            --format)           _need_choice "$1" "${2:-}" text json; OUTPUT_FORMAT="$2"; shift; vt=1 ;;
+            -s|--threshold|--seuil) _need_uint "$1" "${2:-}"; CLI_SEUIL="$2"; shift; vt=1 ;;
+            -t|--top)           _need_uint "$1" "${2:-}"; CLI_TOP="$2"; shift; vt=1 ;;
+            -e|--min-extents)   _need_uint "$1" "${2:-}"; CLI_MIN_EXT="$2"; shift; vt=1 ;;
             --)                 shift; break ;;
             -*)                 die "$EXIT_USAGE" "Option inconnue : $1 (voir --help)" ;;
             *)  # -n vaut --dry-run depuis la 5.0 : l'ancien « -n 50 » (nombre de fichiers) est devenu -t
@@ -294,7 +294,9 @@ parse_args() {
                 [[ -z "$CLI_TARGET" ]] || die "$EXIT_USAGE" "Un seul dossier cible accepté ($CLI_TARGET, $1)"
                 CLI_TARGET="$1" ;;
         esac
-        prev="$1"; shift
+        # la valeur d'une option n'est pas une option : elle ne compte pas comme « précédent »
+        if [[ -n "$vt" ]]; then prev=""; vt=""; else prev="$1"; fi
+        shift
     done
     [[ -z "$quiet" || -z "$verbose" ]] || die "$EXIT_USAGE" "-q et -v s'excluent"
     if (( $# > 0 )); then
@@ -429,14 +431,14 @@ load_modules() {
     config_set_defaults
 }
 
-# --sante : mesure courte, sans verrou ni journal (compatible avec une
+# --health : mesure courte, sans verrou ni journal (compatible avec une
 # défragmentation en cours, qui ne fait que lire l'historique).
 run_health_mode() {
     local target="${CLI_TARGET:-$DEFAULT_TARGET}" rc=0
     local ignored=""
     [[ -n "$CLI_DRY_RUN" ]] && ignored+=" --dry-run"
     [[ -n "$CLI_MODE" ]] && ignored+=" --$CLI_MODE"
-    [[ -z "$ignored" ]] || warn "Ignoré avec --sante (lecture seule) :$ignored"
+    [[ -z "$ignored" ]] || warn "Ignoré avec --health (lecture seule) :$ignored"
     printf '%s\n   🩺 ACMEFRAG v%s — santé du disque — %s\n%s\n' "$RULE" "$ACMEFRAG_VERSION" "$(date '+%Y-%m-%d %H:%M:%S')" "$RULE"
     if ! { check_directory_exists "$target" && check_not_root_fs "$target"; }; then
         _health_unavailable "cible $target absente ou disque non monté"
@@ -523,7 +525,7 @@ main() {
        && [[ -n "$CLI_HEALTH" || "$(resolve_mode)" == auto ]]; then
         die "$EXIT_USAGE" "Aucune cible : passez un DOSSIER ou définissez DEFAULT_TARGET dans la configuration (voir --help)"
     fi
-    check_dependencies      # avant la relance par sudo : échouer ici, pas après le mot de passe
+    check_dependencies "${CLI_HEALTH:+health}"      # avant la relance par sudo : échouer ici, pas après le mot de passe
     ensure_root "${ORIGINAL_ARGS[@]}"
     apply_qos "${ORIGINAL_ARGS[@]}"
     [[ -n "$CLI_HEALTH" ]] && run_health_mode

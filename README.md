@@ -87,13 +87,13 @@ acmefrag /srv/data -s 0 -t 50 --auto   # filtre désactivé, 50 fichiers
 | `--force-ssd` | Autorise un SSD (déconseillé) |
 | `--health` (`--sante`) | Santé du disque qui porte la cible, sans défragmenter (voir ci-dessous) |
 | `--force-health` (`--force-sante`) | Défragmente malgré une mauvaise santé SMART (déconseillé) |
-| `--no-monitor` / `--no-qos` | Désactive la surveillance / le bridage |
+| `--no-monitor` / `--no-qos` | Désactive la surveillance / le bridage CPU et E/S (déconseillé pendant que le disque est occupé) |
 | `--config FICHIER` / `--print-config` | Fichier de configuration unique / affiche chaque réglage et son origine |
 | `-q, --quiet` / `-v, --verbose` | Sortie réduite / détaillée (`-v` est cumulable) |
 | `--no-color` / `--lang fr\|en` / `--format text\|json` | Sans couleur / langue des messages / format de la sortie |
 | `-h, --help` (`--aide`) / `-V, --version` | Aide d'un écran / version |
 
-Les anciens noms français (`--seuil`, `--sante`, `--force-sante`, `--aide`) restent acceptés. Un argument inconnu, une valeur manquante ou invalide sort avec le code `2`, sans rien faire.
+Les anciens noms français (`--seuil`, `--sante`, `--force-sante`, `--aide`) restent acceptés. Un argument inconnu, une valeur manquante ou invalide sort avec le code `2`, sans rien faire. `-q` et `-v` ensemble sont refusés de la même façon (code `2`).
 
 La cible peut être le point de montage ou n'importe quel dossier à l'intérieur.
 
@@ -130,7 +130,7 @@ Alertes (code `12`) :
 
 Un disque sans numéro de série lisible est mesuré sans historique (pas de comparaison possible) ; un disque dont SMART ne rend ni bilan ni attribut est « mesure impossible » (code `13`).
 
-La dernière ligne, `BILAN SANTÉ : …`, résume le résultat pour un orchestrateur. Aucun verrou : `--health` peut tourner pendant une défragmentation.
+La dernière ligne, `BILAN SANTÉ : …`, résume le résultat pour un orchestrateur. Elle est absente quand le lancement est refusé (code `8`). Aucun verrou : `--health` peut tourner pendant une défragmentation.
 
 **Garde-fou** : avant toute défragmentation, AcmeFrag refuse (code `10`) un disque au bilan autre que PASSED — aujourd'hui **ou à une mesure `--health` passée** (un FAILED dû à un attribut qui fluctue, comme Raw_Read_Error_Rate, peut redevenir PASSED : le disque reste suspect) —, avec des secteurs en attente (197), dont les secteurs réalloués (5) atteignent `SMART_BAD_SECTOR_THRESHOLD` (50, le seuil de la surveillance), ou ont augmenté depuis la plus ancienne mesure `--health` des `SMART_GUARD_DAYS` derniers jours (30) : des écritures massives sur un disque mourant accélèrent sa fin. Le garde-fou lit l'historique sans l'écrire ; la fenêtre évite qu'un `--health` quotidien, qui enregistre la hausse, ne la fasse oublier avant la défragmentation suivante. `--force-health` passe outre ; en `--dry-run`, simple avertissement, et le contrôle est rejoué si l'on quitte le dry-run depuis le menu (touche `d`). Si SMART est illisible (smartmontools absent, boîtier externe muet), le garde-fou avertit et laisse passer.
 

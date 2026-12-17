@@ -337,7 +337,7 @@ check "disque sain -> défragmentation autorisée" eq "$CD_RC" 0
 check "garde-fou : historique non modifié" eq "$(wc -l < "$HIST")" 2
 smart_out 's/result: PASSED/result: FAILED!/'; garde
 check "bilan FAILED -> refus" eq "$CD_RC" 1
-check "refus expliqué (--force-sante)" grep -q -- "--force-sante" <<< "$CD_OUT"
+check "refus expliqué (--force-sante)" grep -q -- "--force-health" <<< "$CD_OUT"
 FORCE_HEALTH=true garde
 check "--force-sante -> autorisé" eq "$CD_RC" 0
 DRY_RUN=true garde
@@ -748,7 +748,7 @@ check "surveillance désactivée par --no-monitor" not eval 'DRY_RUN=false MONIT
 check "journal : aucune séquence de couleur" not grep -q $'\e' "$MN/j.log"
 check "journal : texte écrit" grep -q "rouge" "$MN/j.log"
 check "locale UTF-8 imposée (troncature des noms par caractères)" bash -c "LC_ALL=C; source '$ROOT/AcmeFrag.sh'; [[ \$LC_ALL == C.UTF-8 ]]"
-check "--sante : --dry-run ignoré, et dit" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; CLI_TARGET=/nulle-part CLI_DRY_RUN=true; out=\$(run_health_mode 2>&1); grep -q -- 'Ignoré avec --sante (lecture seule) : --dry-run' <<< \"\$out\""
+check "--sante : --dry-run ignoré, et dit" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; CLI_TARGET=/nulle-part CLI_DRY_RUN=true; out=\$(run_health_mode 2>&1); grep -q -- 'Ignoré avec --health (lecture seule) : --dry-run' <<< \"\$out\""
 rm -rf "$MN"
 
 echo "espace libre"
@@ -940,6 +940,10 @@ check "ancien « -n 50 » (top) -> code 2" eq "$nrc" 2
 check "ancien « -n 50 » : le message renvoie vers -t" grep -q -- '-t' <<< "$nout"
 nout=$("$ROOT/AcmeFrag.sh" -n 50 /x 2>&1 </dev/null); nrc=$?
 check "« -n 50 /x » -> code 2 aussi" eq "$nrc" 2
+check "valeur d'option avant un nombre : pas de faux « -n » (--config -n 50)" eq "$(cli_state --config -n 50 | sed 's/^T=\([^ ]*\) .* C=\([^ ]*\) .*/\1|\2/')" "50|-n"
+check "-s 5 puis nombre seul : cible, pas d'erreur -t" eq "$(cli_state -s 5 50 | sed 's/^T=\([^ ]*\) .*/\1/')" 50
+check "message d'exécution : --health, plus --sante" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; CLI_TARGET=/nulle-part CLI_DRY_RUN=true; out=\$(run_health_mode 2>&1); [[ \$out != *'--sante'* ]]"
+check "plus de --sante/--force-sante dans les messages (hors alias et anciens chemins)" bash -c "! grep -nE '(warn|err|die).*--(force-)?sante' '$ROOT/AcmeFrag.sh' '$ROOT'/lib/*.sh"
 
 echo "codes de sortie"
 check "EXIT_DEPENDENCY = 3"           eq "$EXIT_DEPENDENCY" 3
@@ -1008,6 +1012,11 @@ for tool in findmnt lsblk filefrag flock timeout; do
     check "$tool absent : code 3 avant la relance par sudo" eq "$(wc -l < "$SUDO_LOG")" "$sudo_avant"
 done
 head -n "$sudo_base" "$SUDO_LOG" > "$CL/sudo.base"; cat "$CL/sudo.base" > "$SUDO_LOG"   # le témoin est vérifié : retiré du journal d'isolation
+sudo_avant=$(wc -l < "$SUDO_LOG")
+check "--health : filefrag absent n'empêche pas la relance (outil non utilisé)" eq "$(rc_of run_nopath filefrag "$ROOT/AcmeFrag.sh" /x --health)" 97
+check "--health : flock absent n'empêche pas la relance" eq "$(rc_of run_nopath flock "$ROOT/AcmeFrag.sh" /x --health)" 97
+check "--health : timeout absent -> code 3" eq "$(rc_of run_nopath timeout "$ROOT/AcmeFrag.sh" /x --health)" 3
+head -n "$sudo_base" "$SUDO_LOG" > "$CL/sudo.base"; cat "$CL/sudo.base" > "$SUDO_LOG"
 check "--help n'exige aucun outil" eq "$(rc_of run_nopath findmnt "$ROOT/AcmeFrag.sh" --help)" 0
 check "--print-config n'exige aucun outil" eq "$(rc_of run_nopath findmnt "$ROOT/AcmeFrag.sh" --print-config)" 0
 for fsx in xfs:xfs_fsr ext4:e4defrag; do

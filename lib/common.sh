@@ -50,10 +50,13 @@ title() { printf '\n%s\n---   %s\n%s\n' "$RULE" "$*" "$RULE"; }
 
 # Outils sans lesquels rien ne marche (ceux du FS, xfs_fsr ou e4defrag, se contrôlent
 # plus tard, une fois la cible connue : check_required_tools). Code 3 s'il en manque.
+# $1 = « health » : --health ne scanne ni ne verrouille (ni filefrag ni flock).
 REQUIRED_TOOLS=(findmnt lsblk filefrag flock timeout)
+REQUIRED_TOOLS_HEALTH=(findmnt lsblk timeout)
 check_dependencies() {
-    local t missing=()
-    for t in "${REQUIRED_TOOLS[@]}"; do
+    local t missing=() list=("${REQUIRED_TOOLS[@]}")
+    [[ "${1:-}" == health ]] && list=("${REQUIRED_TOOLS_HEALTH[@]}")
+    for t in "${list[@]}"; do
         command -v "$t" >/dev/null 2>&1 || missing+=("$t")
     done
     (( ${#missing[@]} == 0 )) \

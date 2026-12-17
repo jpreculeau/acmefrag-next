@@ -9,7 +9,7 @@ convention commune ; les codes 10 à 13 sont propres
 |---|---|---|---|
 | `0` | Succès | Le passage est terminé, ou il n'y avait rien à faire (aucun fichier éligible, aucune nouvelle dégradation de santé, `--help`, `--version`, `--print-config`). | Rien. |
 | `1` | Erreur | Erreur imprévue, ou tous les fichiers traités ont échoué. | Lire le journal (`<état>/reports/acmefrag_<date>.log`) et le message à l'écran. |
-| `2` | Erreur d'usage | Option inconnue, valeur absente ou invalide, deux cibles, ni cible ni `DEFAULT_TARGET`, configuration invalide. Rien n'a été fait. | Corriger la ligne de commande ou la configuration (`--help`, `--print-config`). |
+| `2` | Erreur d'usage | Option inconnue, valeur absente ou invalide, `-q` avec `-v`, deux cibles, ni cible ni `DEFAULT_TARGET`, configuration invalide. Rien n'a été fait. | Corriger la ligne de commande ou la configuration (`--help`, `--print-config`). |
 | `3` | Dépendance absente | Un outil obligatoire manque : `findmnt`, `lsblk`, `filefrag`, `flock`, `timeout`, `sudo` quand root est nécessaire, `xfs_fsr` (cible XFS) ou `e4defrag` (cible EXT4). Détecté avant toute élévation de droits, sauf les outils du système de fichiers, qui exigent le montage. | Installer le paquet nommé dans le message (`util-linux`, `e2fsprogs`, `xfsprogs`, `coreutils`). |
 | `4` | Déjà en cours | Une autre instance tient le verrou. | Attendre sa fin, ou vérifier qu'aucun processus orphelin ne subsiste. |
 | `5` | Succès partiel | Au moins un fichier en échec et au moins un traité (défragmenté, déjà optimal ou simulé). | Lire les échecs dans le bilan et le journal ; relancer s'ils étaient passagers (espace libre, fichier utilisé). |

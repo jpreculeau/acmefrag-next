@@ -55,7 +55,7 @@ run_maintenance() {
             d|D) if is_true "$DRY_RUN"; then
                      DRY_RUN=false
                      if check_disk_health "$target"; then warn "Dry-run DÉSACTIVÉ : les fichiers seront modifiés"
-                     else DRY_RUN=true; err "Dry-run maintenu (--force-sante pour passer outre)"; fi
+                     else DRY_RUN=true; err "Dry-run maintenu (--force-health pour passer outre)"; fi
                  else DRY_RUN=true; ok "Dry-run ACTIVÉ : opérations simulées"; fi ;;
             q|Q|'') log "✋ Au revoir !"; return 0 ;;
             *) err "Choix invalide" ;;
