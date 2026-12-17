@@ -33,6 +33,9 @@ load_modules
 # Dossier d'état d'essai (sous $ROOT : nettoyé par le trap) : journaux, rapports et historique santé
 XDG_STATE_HOME=$(mktemp -d "$ROOT/etat.XXXXXX"); export XDG_STATE_HOME
 REPORT_DIR=""; resolve_state_paths; mkdir -p "$REPORT_DIR"
+# Les tests historiques lisent les détails (lignes par fichier, résumés) : ils tournent en -v.
+# Les tests de la console (« console et journal ») fixent VERBOSITY eux-mêmes.
+VERBOSITY=2
 
 echo "parse_filefrag"
 out=$(printf '%s\n' \
@@ -179,7 +182,7 @@ mapfile -d '' -t ex < <(_find_exclude_args)
 check "exclusions find" eq "${ex[0]} ${ex[1]} ${ex[2]}" "! -name *.tmp"
 MONITOR_DIR=$(mktemp -d)
 printf 'bad_sectors=3\nbad_drift=1\ndisk_temp=41\nsystem_temp=55\nalerts=none\n' > "$MONITOR_DIR/status"
-check "ligne monitor" eq "$(monitor_status_line)" "   🔒 MONITOR: bad_sectors=3 bad_drift=+1 disk_temp=41°C system_temp=55°C alerts=none"
+check "ligne monitor" eq "$(monitor_status_line)" "surveillance : bad_sectors=3 bad_drift=+1 disk_temp=41°C system_temp=55°C alerts=none"
 check "pas d'arrêt sans fichier stop" not monitor_should_stop
 echo "BAD" > "$MONITOR_DIR/stop"
 check "arrêt demandé" monitor_should_stop
@@ -196,7 +199,7 @@ ROT=$(mktemp -d "$ROOT/rot.XXXXXX")
 touch -d '40 days ago' "$ROT/fragmentation_2026-01-01.csv" "$ROT/acmefrag_2026-01-01.log" "$ROT/autre.txt"
 touch "$ROT/fragmentation_recent.csv"
 REPORT_DIR="$ROT" REPORT_MAX_AGE_DAYS=30 clean_old_reports >/dev/null
-check "rotation : vieux rapports et journaux supprimés, le reste gardé" eq "$(find "$ROT" -type f -printf '%f\n' | sort | tr '\n' ' ')" "autre.txt fragmentation_recent.csv "
+check "rotation : vieux rapports supprimés, anciens journaux par jour et le reste gardés" eq "$(find "$ROT" -type f -printf '%f\n' | sort | tr '\n' ' ')" "acmefrag_2026-01-01.log autre.txt fragmentation_recent.csv "
 rm -rf "$ROT"
 
 echo "santé du disque (SMART)"
@@ -552,7 +555,7 @@ PATH="$DF/bin:$PATH" scan_filesystem "$DF/scan" "$DF/l.csv" > "$DF/scan.out" 2>&
 check "liens : un nom par inode passé à filefrag (2 inodes, 4 noms)" eq "$(sort "$DF/filefrag.args" | uniq | wc -l)" 2
 check "liens : chaque nom mesuré une seule fois" eq "$(sort "$DF/filefrag.args" | uniq -d | wc -l)" 0
 check "liens : exemple-01.bin mesuré sous un seul nom" eq "$(grep -c 'exemple-01' "$DF/filefrag.args")" 1
-check "liens : les 2 noms ignorés journalisés" eq "$(grep -c '🔗 .* : déjà traité via ' "$DF/scan.out")" 2
+check "liens : les 2 noms ignorés journalisés" eq "$(grep -c ' : déjà traité via ' "$DF/scan.out")" 2
 check "liens : journalisés avec le nom mesuré (ordre de parcours libre)" \
     eq "$(sed -n 's/.* : déjà traité via //p' "$DF/scan.out" | sort -u)" "$(grep exemple-01 "$DF/filefrag.args")"
 check "liens : 2 inodes analysés" grep -q "sur 2 analysé(s)" "$DF/scan.out"
@@ -589,10 +592,10 @@ check "liens : nom à retour à la ligne jamais « premier nom »" not grep -q '
 rm -rf "$DF/scan"; mkdir -p "$DF/scan"
 printf 'x' > "$DF/scan/e"$'\e'"[31m.bin"; ln "$DF/scan/e"$'\e'"[31m.bin" "$DF/scan/c"$'\xc2\x9b'"1m.bin"
 PATH="$DF/bin:$PATH" scan_filesystem "$DF/scan" "$DF/t.csv" > "$DF/scan.out" 2>&1
-check "liens : nom ignoré journalisé" grep -q '🔗 .* : déjà traité via ' "$DF/scan.out"
-check "liens : journal sans ESC ni CSI 8 bits" not grep -q $'\e\|\xc2\x9b' <<< "$(grep '🔗' "$DF/scan.out")"
-check "liens : caractères de contrôle remplacés par « ? »" grep -q '🔗 .*e?\[31m.bin' "$DF/scan.out"
-check "liens : C1 remplacé par « ? »" grep -q '🔗 .*c?1m\.bin' "$DF/scan.out"
+check "liens : nom ignoré journalisé" grep -q ' : déjà traité via ' "$DF/scan.out"
+check "liens : journal sans ESC ni CSI 8 bits" not grep -q $'\e\|\xc2\x9b' <<< "$(grep 'déjà traité via' "$DF/scan.out")"
+check "liens : caractères de contrôle remplacés par « ? »" grep -q 'e?\[31m.bin' "$DF/scan.out"
+check "liens : C1 remplacé par « ? »" grep -q 'c?1m\.bin' "$DF/scan.out"
 # Lien créé pendant le scan (lien créé en cours de scan) : nlink passe de 2 à 3 entre deux noms.
 # L'inode ne doit pas être oublié trop tôt, ni son troisième nom re-mesuré.
 : > "$DF/race.links"; : > "$DF/race.stats"
@@ -743,10 +746,6 @@ check "surveillance inutile en simulation automatique" not eval 'DRY_RUN=true MO
 check "surveillance active en simulation interactive (dry-run désactivable)" eval 'DRY_RUN=true MONITOR_ENABLE=true monitor_wanted interactive'
 check "surveillance active hors simulation" eval 'DRY_RUN=false MONITOR_ENABLE=true monitor_wanted auto'
 check "surveillance désactivée par --no-monitor" not eval 'DRY_RUN=false MONITOR_ENABLE=false monitor_wanted auto'
-# Journal : couleurs à l'écran seulement, jamais dans le fichier
-( C_RED=$'\e[31m' C_RESET=$'\e[0m'; start_log "$MN/j.log"; err "rouge" ) >/dev/null 2>&1; sleep 0.3
-check "journal : aucune séquence de couleur" not grep -q $'\e' "$MN/j.log"
-check "journal : texte écrit" grep -q "rouge" "$MN/j.log"
 check "locale UTF-8 imposée (troncature des noms par caractères)" bash -c "LC_ALL=C; source '$ROOT/AcmeFrag.sh'; [[ \$LC_ALL == C.UTF-8 ]]"
 check "--sante : --dry-run ignoré, et dit" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; CLI_TARGET=/nulle-part CLI_DRY_RUN=true; out=\$(run_health_mode 2>&1); grep -q -- 'Ignoré avec --health (lecture seule) : --dry-run' <<< \"\$out\""
 rm -rf "$MN"
@@ -878,7 +877,7 @@ bash -c "source '$CODE/AcmeFrag.sh'; load_modules; set +e
     export XDG_STATE_HOME='$ST/xdg' XDG_RUNTIME_DIR='$ST/run'
     main --auto --dry-run '$ST/cible'" > "$ST/main.out" 2>&1
 sleep 0.3
-check "nothing_written_in_code_dir : le lancement a eu lieu (journal dans l'état)" test -s "$ST/xdg/acmefrag/reports/acmefrag_$(date +%Y-%m-%d).log"
+check "nothing_written_in_code_dir : le lancement a eu lieu (journal dans l'état)" test -s "$ST/xdg/acmefrag/acmefrag.log"
 check "nothing_written_in_code_dir : CSV dans <état>/reports" test -f "$ST/xdg/acmefrag/reports/fragmentation_$(date +%Y-%m-%d).csv"
 check "nothing_written_in_code_dir : dossier d'état en 0700" eq "$(stat -c %a "$ST/xdg/acmefrag")" 700
 check "nothing_written_in_code_dir : aucun fichier créé ni modifié dans le dossier du code" eq "$(lister)" "$AVANT"
@@ -1043,6 +1042,222 @@ for f in docs/exit-codes.md docs/exit-codes.fr.md; do
         check "$f : code $c" grep -qE "^\| *\`?$c\`? *\|" "$SOURCE/$f"
     done
 done
+
+echo "console et journal"
+OC="$ROOT/.cons"; mkdir -p "$OC/bin" "$OC/scan" "$OC/run"
+# 50 fichiers anciens, un faux filefrag qui les dit fragmentés (5 extents), un faux xfs_fsr
+for i in $(seq 1 50); do printf 'x' > "$OC/scan/exemple-$(printf '%02d' "$i").bin"; done
+touch -d '2 days ago' "$OC/scan"/*.bin
+# shellcheck disable=SC2016  # $f est développé par le faux outil
+printf '#!/usr/bin/env bash\nfor f; do printf "%%s: 5 extents found\\n" "$f"; done\n' > "$OC/bin/filefrag"
+# shellcheck disable=SC2016  # développé par le faux outil
+printf '#!/usr/bin/env bash\necho "message de xfs_fsr"\nexit "${FAKE_FSR_RC:-0}"\n' > "$OC/bin/xfs_fsr"
+chmod +x "$OC/bin/filefrag" "$OC/bin/xfs_fsr"
+# Chaîne scan + classement + résumé + défragmentation simulée, à la verbosité $1 (stdout puis stderr fusionnés)
+cons_pipeline() {
+    ( VERBOSITY="$1"; DRY_RUN="${2:-true}" MIN_FILE_AGE_MIN=0 INTEL_THRESHOLD_MO=4096
+      # shellcheck disable=SC2317  # appelée par process_csv_rows
+      fs_type() { echo xfs; }; PATH="$OC/bin:$PATH"
+      LOG_OK=false; STAT_OK=0 STAT_ALREADY=0 STAT_SKIPPED=0 STAT_FAILED=0 STAT_SIMULATED=0
+      csvc="$OC/c.csv"
+      scan_filesystem "$OC/scan" "$csvc"; display_top "$csvc" 50; display_eligibility_summary "$csvc"
+      process_csv_rows 50 2 "$csvc" "$OC/scan"; display_session_summary ) 2>&1
+}
+check "default_console_has_no_per_file_lines : au plus 10 lignes pour 50 fichiers" test "$(cons_pipeline 1 | wc -l)" -le 10
+check "default_console_has_no_per_file_lines : aucun nom de fichier" eq "$(cons_pipeline 1 | grep -c 'exemple-')" 0
+check "default_console_has_no_per_file_lines : l'étape de scan est une ligne" eq "$(cons_pipeline 1 | grep -c '^✓ Analyse : 50 fichier(s) fragmenté(s) sur 50 analysé(s) (')" 1
+check "verbose_shows_per_file : une ligne par fichier" eq "$(cons_pipeline 2 | grep -c 'SIMULATION')" 50
+check "verbose_shows_per_file : le TOP est affiché" test "$(cons_pipeline 2 | grep -c ' | OUI ')" -eq 50
+check "quiet : la chaîne ne dit rien (ni étape ni résumé)" eq "$(cons_pipeline 0 | wc -c)" 0
+
+# Lancement complet de main, stdout et stderr séparés. $1 = bouchons, puis les arguments.
+CO="$ROOT/.cons2"; mkdir -p "$CO/run"
+cons_main() {
+    local stubs="$1" rc=0; shift
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e
+        load_modules() { config_set_defaults; }
+        ensure_root() { :; }; apply_qos() { :; }; monitor_wanted() { return 1; }
+        fs_type() { echo xfs; }; display_free_space_status() { step_begin; step_end 'Espace libre : 10% occupé' ok; }
+        run_security_checks() { ok 'Système de fichiers : XFS'; return 0; }
+        $stubs
+        export PATH='$OC/bin':\$PATH XDG_STATE_HOME='${CO_STATE:-$CO/xdg}' XDG_RUNTIME_DIR='$CO/run' ACMEFRAG_MIN_FILE_AGE_MIN=0
+        main \"\$@\"" _ "$@" > "$CO/out" 2> "$CO/err" || rc=$?
+    return "$rc"
+}
+CO_LOG="$CO/xdg/acmefrag/acmefrag.log"
+cons_main '' --auto -n -t 50 "$OC/scan"; rc=$?
+check "main sobre : code 0" eq "$rc" 0
+check "main sobre : au plus 10 lignes sur stdout" test "$(wc -l < "$CO/out")" -le 10
+check "main sobre : stderr vide" test ! -s "$CO/err"
+check "main sobre : étapes marquées ✓ avec durée" grep -qE '^✓ Vérifications de sécurité \([0-9]+s\)$' "$CO/out"
+check "main sobre : verdict avec le chemin du journal" grep -q "^✓ Terminé[^:]*: .*Journal : $CO_LOG\$" "$CO/out"
+check "main sobre : pas de bandeau ====" not grep -q '====' "$CO/out"
+check "main sobre : pas d'émoji décoratif sans terminal" not grep -q '[🚀✅❌⚠🔍🏆🔒🩺🤖🧹⏳🔗]' "$CO/out" "$CO/err"
+check "main sobre : le journal garde le détail (50 lignes par fichier)" eq "$(grep -c 'SIMULATION' "$CO_LOG")" 50
+check "main sobre : journal en 0600" eq "$(stat -c %a "$CO_LOG")" 600
+check "main sobre : plus de journal par jour dans reports/" eq "$(find "$CO/xdg/acmefrag/reports" -name 'acmefrag_*.log' | wc -l)" 0
+cp "$CO/out" "$OC/echantillon-defaut.out"
+rm -rf "$CO/xdg"
+cons_main '' --auto -n -t 50 -v "$OC/scan"
+check "main -v : lignes par fichier, TOP et détails sur stdout" test "$(grep -c SIMULATION "$CO/out")" -ge 50
+check "main -v : le verdict est toujours là" grep -q '^✓ Terminé' "$CO/out"
+cp "$CO/out" "$OC/echantillon-verbeux.out"
+rm -rf "$CO/xdg"
+cons_main '' --auto -n -t 50 -q "$OC/scan"; rc=$?
+cp "$CO/out" "$OC/echantillon-silencieux.out"
+check "quiet_shows_only_errors_and_verdict : une seule ligne, le verdict" eq "$(wc -l < "$CO/out")" 1
+check "quiet_shows_only_errors_and_verdict : c'est le verdict" grep -q '^✓ Terminé[^:]*: .*Journal : ' "$CO/out"
+check "quiet_shows_only_errors_and_verdict : stderr vide" test ! -s "$CO/err"
+check "quiet_shows_only_errors_and_verdict : code 0" eq "$rc" 0
+rm -rf "$CO/xdg"
+cons_main 'run_security_checks() { warn "avertissement muet"; err "refus de test" "faire ceci" "à cause de cela"; return 1; }' --auto -n -q "$OC/scan"; rc=$?
+check "quiet_shows_only_errors_and_verdict : l'erreur reste affichée (stderr)" grep -q '^✗ refus de test$' "$CO/err"
+check "quiet_shows_only_errors_and_verdict : erreur en trois parties" grep -q "^  Pourquoi : à cause de cela$" "$CO/err"
+check "quiet_shows_only_errors_and_verdict : quoi faire" grep -q "^  À faire : faire ceci$" "$CO/err"
+check "quiet_shows_only_errors_and_verdict : l'avertissement est masqué" not grep -q 'avertissement muet' "$CO/out" "$CO/err"
+check "quiet_shows_only_errors_and_verdict : stdout vide en cas d'échec" test ! -s "$CO/out"
+check "quiet_shows_only_errors_and_verdict : code 10 inchangé" eq "$rc" 10
+check "l'avertissement masqué reste au journal (WARN)" grep -q ' WARN avertissement muet$' "$CO_LOG"
+check "l'erreur au journal en une ligne avec ses trois parties" grep -q ' ERROR refus de test — Pourquoi : à cause de cela — À faire : faire ceci$' "$CO_LOG"
+rm -rf "$CO/xdg"
+cons_main '' --auto --dry-run -t 50 "$OC/scan"
+check "défaut : les erreurs vont sur stderr, le reste sur stdout" test ! -s "$CO/err"
+
+# Échecs par fichier : au plus 5 affichés, le reste au journal et dans le bilan
+rm -rf "$CO/xdg"
+mkdir -p "$OC/scan8"; for i in 1 2 3 4 5 6 7 8; do printf 'x' > "$OC/scan8/f$i.bin"; done; touch -d '2 days ago' "$OC/scan8"/*.bin
+FAKE_FSR_RC=1 cons_main '' --auto -t 50 "$OC/scan8"; rc=$?
+check "échecs : tous en échec -> code 1" eq "$rc" 1
+check "échecs : 5 affichés sur stderr au plus" eq "$(grep -c 'Échec (code' "$CO/err")" 5
+check "échecs : le bilan de l'étape compte les échecs non affichés" grep -q "8 échec(s) (3 échec(s) non affichés : voir le journal)" "$CO/err"
+check "échecs : les 8 sont au journal (ERROR)" eq "$(grep -c ' ERROR .*Échec (code 1)' "$CO_LOG")" 8
+check "outil externe en échec : son message est au journal (ERROR)" grep -q ' ERROR xfs_fsr (code 1) : message de xfs_fsr$' "$CO_LOG"
+check "échecs : verdict d'échec sur stderr, pas sur stdout" grep -q '^✗ Échec : 8 fichier(s) en échec' "$CO/err"
+rm -rf "$CO/xdg"
+cons_main '' --auto -t 3 "$OC/scan"
+check "outil externe réussi : message absent de la console par défaut" not grep -q 'message de xfs_fsr' "$CO/out" "$CO/err"
+check "outil externe réussi : message au journal (DEBUG)" grep -q ' DEBUG xfs_fsr : message de xfs_fsr$' "$CO_LOG"
+rm -rf "$CO/xdg"
+cons_main '' --auto -t 3 -v "$OC/scan"
+check "outil externe réussi : message affiché à partir de -v" grep -q 'xfs_fsr : message de xfs_fsr' "$CO/out"
+rm -rf "$CO/xdg"
+
+# filefrag qui proteste : messages au journal, rien à la console par défaut
+cp "$OC/bin/filefrag" "$OC/filefrag.ok"
+# shellcheck disable=SC2016  # développé par le faux outil
+printf '#!/usr/bin/env bash\nfor f; do printf "%%s: 5 extents found\\n" "$f"; done\necho "filefrag: Permission denied while opening /x" >&2\nexit 1\n' > "$OC/bin/filefrag"
+cons_main '' --auto -n -t 50 "$OC/scan"
+check "filefrag : erreurs au journal (DEBUG), pas à l'écran" grep -q ' DEBUG filefrag : filefrag: Permission denied' "$CO_LOG"
+check "filefrag : rien sur la console par défaut" not grep -q 'Permission denied' "$CO/out" "$CO/err"
+cp "$OC/filefrag.ok" "$OC/bin/filefrag"; rm -rf "$CO/xdg"
+
+# --health : la ligne de bilan reste sur stdout, telle quelle, à toute verbosité
+HST='check_directory_exists() { return 0; }; check_not_root_fs() { return 0; }; disk_device() { echo /dev/x; }; _health_read() { return 1; }; require_state_dirs() { :; }'
+for lvl in "" -q -v; do
+    cons_main "$HST" --health $lvl "$OC/scan"; rc=$?
+    check "--health $lvl : dernière ligne de stdout inchangée" eq "$(tail -n1 "$CO/out")" "BILAN SANTÉ : mesure impossible : SMART indisponible sur /dev/x (smartmontools absent ou boîtier externe non supporté)"
+    check "--health $lvl : code 13 inchangé" eq "$rc" 13
+done
+check "--health : la ligne de bilan n'est pas sur stderr" not grep -q 'BILAN SANTÉ' "$CO/err"
+check "--health : pas de journal ouvert" test ! -e "$CO/xdg/acmefrag/acmefrag.log"
+
+echo "journal : format, rotation, échec d'écriture"
+LG="$ROOT/.logs"; mkdir -p "$LG"
+( log_init "$LG/f.log"; log_write DEBUG d; log_write INFO i; log_write WARN w; log_write ERROR e$'\n'$'\e'"[31mx" )
+check "log_line_format : ISO 8601 avec décalage et niveau" eq "$(grep -cE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2} (DEBUG d|INFO i|WARN w|ERROR e\?\?\[31mx)$' "$LG/f.log")" 4
+check "log_line_format : un message, une ligne (4 lignes pour 4 messages)" eq "$(wc -l < "$LG/f.log")" 4
+check "log_line_format : fichier créé en 0600" eq "$(stat -c %a "$LG/f.log")" 600
+( export TZ=Asia/Kolkata; log_init "$LG/tz.log"; log_write INFO x )
+check "log_line_format : décalage horaire avec deux-points (+05:30)" grep -qE '^[0-9T:-]+\+05:30 INFO x$' "$LG/tz.log"
+( log_init "$LG/o.log"; out_info "vu"; out_detail "caché" ; out_warn "attention"; out_error "raté" )  >/dev/null 2>&1
+check "journal : tout message de console y est, détail compris" eq "$(sed -E 's/^[^ ]+ //' "$LG/o.log" | tr '\n' '|')" "INFO vu|INFO caché|WARN attention|ERROR raté|"
+
+# log_rotation : plus de 1 Mio -> .1, la ligne courante n'est pas perdue
+head -c $((MIB + 1)) /dev/zero | tr '\0' x > "$LG/r.log"
+( log_init "$LG/r.log"; log_write INFO "ligne courante" )
+check "log_rotation : journal de plus de 1 Mio -> .1 créé" test -f "$LG/r.log.1"
+check "log_rotation : l'ancien contenu est dans .1" eq "$(stat -c %s "$LG/r.log.1")" $((MIB + 1))
+check "log_rotation : la ligne courante est dans le nouveau journal" grep -q ' INFO ligne courante$' "$LG/r.log"
+check "log_rotation : la ligne courante n'est pas dans .1" not grep -q 'ligne courante' "$LG/r.log.1"
+check "log_rotation : nouveau journal en 0600" eq "$(stat -c %a "$LG/r.log")" 600
+# seuil franchi entre deux écritures, sans perte de ligne
+rm -f "$LG"/s.log*
+( LOG_MAX_BYTES=300; log_init "$LG/s.log"; for i in $(seq 1 20); do log_write INFO "ligne numéro $i"; done )
+check "log_rotation : seuil franchi entre deux écritures -> .1" test -f "$LG/s.log.1"
+check "log_rotation : aucune ligne perdue (20 lignes réparties)" eq "$(cat "$LG"/s.log* | grep -c 'ligne numéro')" 20
+check "log_rotation : la dernière ligne est dans le journal courant" grep -q 'ligne numéro 20$' "$LG/s.log"
+rm -f "$LG"/s.log*
+( LOG_MAX_BYTES=300; log_init "$LG/s.log"; for i in $(seq 1 80); do log_write INFO "ligne numéro $i"; done )
+check "log_rotation : 5 anciens gardés (.5 existe)" test -f "$LG/s.log.5"
+check "log_rotation : pas de .6 (le plus ancien est supprimé)" test ! -e "$LG/s.log.6"
+check "log_rotation : la ligne la plus récente est gardée" grep -q 'ligne numéro 80$' "$LG/s.log"
+check "log_rotation : la plus ancienne est supprimée" eq "$(cat "$LG"/s.log* | grep -c 'ligne numéro 1$')" 0
+# un autre processus (la surveillance) ajoute sans jamais faire tourner
+rm -f "$LG"/m.log*
+( log_init "$LG/m.log"; LOG_MAX_BYTES=50; ( for i in 1 2 3 4 5; do log_write WARN "surveillance : alertes $i"; done ) )
+check "log_rotation : un sous-processus ajoute sans faire tourner" test ! -e "$LG/m.log.1"
+check "log_rotation : le sous-processus a bien écrit" eq "$(grep -c 'surveillance : alertes' "$LG/m.log")" 5
+
+# log_write_failure_is_reported : dossier en lecture seule
+mkdir -p "$LG/ro"; chmod 555 "$LG/ro"
+wf=$( ( log_init "$LG/ro/acmefrag.log"; log_write INFO a; log_write INFO b; echo "continue rc=$?" ) 2>&1 )
+check "log_write_failure_is_reported : un seul avertissement sur stderr" eq "$(grep -c 'Journal indisponible' <<< "$wf")" 1
+check "log_write_failure_is_reported : l'exécution continue" grep -q 'continue rc=0' <<< "$wf"
+check "log_write_failure_is_reported : le dossier est cité" grep -q "$LG/ro/acmefrag.log" <<< "$wf"
+check "log_write_failure_is_reported : rien n'a été créé" test ! -e "$LG/ro/acmefrag.log"
+check "log_write_failure_is_reported : le verdict dit journal indisponible" eq "$( ( log_init "$LG/ro/acmefrag.log" 2>/dev/null; log_note ) )" "journal indisponible"
+wf=$( ( log_init /dev/full; log_write INFO a; log_write INFO b ) 2>&1 )
+check "log_write_failure_is_reported : disque plein en cours de route -> un avertissement" eq "$(grep -c 'Journal indisponible' <<< "$wf")" 1
+chmod 755 "$LG/ro"
+CO_STATE="$CO/xdgro"; mkdir -p "$CO_STATE/acmefrag/reports"; chmod 555 "$CO_STATE/acmefrag"
+cons_main '' --auto -n -t 50 "$OC/scan"; rc=$?
+check "main sans journal : le lancement continue (code 0)" eq "$rc" 0
+check "main sans journal : un avertissement sur stderr" eq "$(grep -c 'Journal indisponible' "$CO/err")" 1
+check "main sans journal : le verdict le dit" grep -q '^✓ Terminé[^:]*: .*journal indisponible$' "$CO/out"
+chmod 755 "$CO_STATE/acmefrag"; unset CO_STATE
+
+# start_log : mêmes refus qu'avant, journal en 0600
+mkfifo "$LG/fifo"
+check "journal : fichier spécial -> code 8" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; (start_log '$LG/fifo') >/dev/null 2>&1; [[ \$? -eq 8 ]]"
+check "journal : start_log crée un journal en 0600" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; start_log '$LG/n.log' && [[ \$(stat -c %a '$LG/n.log') == 600 ]]"
+
+echo "console : couleur et terminal"
+# Sortie sans terminal (tube) : ni couleur ni séquence, même sans NO_COLOR
+check "no_color_without_tty : aucune séquence de couleur dans un tube" \
+    eq "$( (env -u NO_COLOR bash -c "source '$ROOT/AcmeFrag.sh'; VERBOSITY=2; out_ok a; out_warn b; out_title c; out_step d ok 1; out_verdict ok e; out_error f" 2>&1) | grep -c $'\e')" 0
+check "no_color_without_tty : les marques ✓ ! ✗ restent" eq "$( (env -u NO_COLOR bash -c "source '$ROOT/AcmeFrag.sh'; out_step a ok 1; out_step b warn 1; out_step c fail 1" 2>&1) | grep -c '^[✓!✗] ')" 3
+# Sur un terminal (pty via script) : couleur, sauf NO_COLOR non vide ou --no-color
+pty() {  # pty VARIABLES... : sortie d'un avertissement et d'une erreur sur un faux terminal
+    script -qec "env $* bash -c \"source '$ROOT/AcmeFrag.sh'; ${PTY_PRE:-:}; out_warn a; out_error b; out_step c ok 1\"" /dev/null < /dev/null 2>&1
+}
+check "no_color_without_tty : terminal -> couleur (témoin)" grep -q $'\e\\[3' <<< "$(pty -u NO_COLOR)"
+check "no_color_without_tty : terminal + NO_COLOR=1 -> pas de couleur" not grep -q $'\e' <<< "$(pty -u NO_COLOR NO_COLOR=1)"
+check "no_color_without_tty : terminal + NO_COLOR vide -> couleur (no-color.org)" grep -q $'\e\\[3' <<< "$(pty -u NO_COLOR NO_COLOR=)"
+check "no_color_without_tty : terminal + CLI_NO_COLOR (--no-color) -> pas de couleur" not grep -q $'\e' <<< "$(PTY_PRE='CLI_NO_COLOR=true' pty -u NO_COLOR)"
+check "no_color_without_tty : --no-color est lu par l'analyse des arguments" eq "$(bash -c "source '$ROOT/AcmeFrag.sh'; parse_args --no-color; echo \$CLI_NO_COLOR")" true
+# Flux humain redirigeable (JSON, plus tard) : tout sauf les erreurs peut passer sur stderr
+check "OUT_FD=2 : la console humaine passe sur stderr, stdout reste vide" eq "$(bash -c "source '$ROOT/AcmeFrag.sh'; OUT_FD=2; out_info a; out_step b ok 1; out_verdict ok c" 2>/dev/null | wc -c)" 0
+check "OUT_FD par défaut : stdout" eq "$(bash -c "source '$ROOT/AcmeFrag.sh'; out_info a" 2>/dev/null)" a
+
+echo "console : fonctions"
+check "out_step ok : « ✓ nom (durée) »" eq "$(VERBOSITY=1 out_step "Analyse" ok 7)" "✓ Analyse (7s)"
+check "out_step warn : « ! nom (durée) »" eq "$(VERBOSITY=1 out_step "Analyse" warn 65)" "! Analyse (1m05s)"
+check "out_step fail : « ✗ nom » sur stderr uniquement" eq "$(VERBOSITY=1 out_step "Analyse" fail 3 2>&1 >/dev/null)" "✗ Analyse (3s)"
+check "out_step fail : stdout vide" eq "$(VERBOSITY=1 out_step "Analyse" fail 3 2>/dev/null)" ""
+check "out_detail : rien à la verbosité par défaut" eq "$(VERBOSITY=1 out_detail "x")" ""
+check "out_detail : affiché à partir de -v" eq "$(VERBOSITY=2 out_detail "x")" "x"
+check "out_error : deux parties sans pourquoi" eq "$(out_error "quoi" "faire" 2>&1 >/dev/null | tr '\n' '|')" "✗ quoi|  À faire : faire|"
+check "out_error : visible même en -q" eq "$(VERBOSITY=0 out_error "quoi" 2>&1 >/dev/null)" "✗ quoi"
+check "out_verdict : visible même en -q" eq "$(VERBOSITY=0 out_verdict ok "fini")" "✓ fini"
+check "out_final : tel quel, même en -q" eq "$(VERBOSITY=0 out_final "BILAN SANTÉ : x")" "BILAN SANTÉ : x"
+check "avertissement : masqué en -q, visible par défaut" eq "$(VERBOSITY=0 warn a)|$(VERBOSITY=1 warn b)" "|! b"
+check "monitor_status_line : une alerte est un avertissement visible par défaut" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; VERBOSITY=1
+    MONITOR_DIR=\$(mktemp -d '$ROOT/mon.XXXXXX'); printf 'bad_sectors=3\nbad_drift=1\ndisk_temp=61\nsystem_temp=55\nalerts=DISK_TEMP:61C\n' > \"\$MONITOR_DIR/status\"
+    [[ \$(monitor_status_line) == '! surveillance : '*'alerts=DISK_TEMP:61C' ]]"
+check "monitor_status_line : sans alerte, rien par défaut" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; VERBOSITY=1
+    MONITOR_DIR=\$(mktemp -d '$ROOT/mon.XXXXXX'); printf 'bad_sectors=3\nbad_drift=1\ndisk_temp=41\nsystem_temp=55\nalerts=none\n' > \"\$MONITOR_DIR/status\"
+    [[ -z \$(monitor_status_line) ]]"
+check "menu : les lignes du menu s'affichent même en -q" eq "$(VERBOSITY=0 _menu "   1) x")" "   1) x"
 
 echo "isolation"
 check "aucun appel à sudo pendant les tests" eq "$(cat "$SUDO_LOG")" ""

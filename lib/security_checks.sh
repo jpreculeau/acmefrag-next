@@ -26,7 +26,7 @@ required_tools_for() {
 
 check_directory_exists() {
     [[ -d "$1" ]] && return 0
-    err "Le dossier $1 n'existe pas."
+    err "Le dossier $1 n'existe pas." "Vérifiez le chemin (ou le montage du disque)."
     return 1
 }
 
@@ -37,7 +37,7 @@ check_filesystem_type() {
         ok "Système de fichiers : ${fs^^} ($(fs_source "$1") monté sur $(fs_target "$1"))"
         return 0
     fi
-    err "Système de fichiers '${fs:-inconnu}' non supporté (supportés : ${SUPPORTED_FS_TYPES[*]})."
+    err "Système de fichiers '${fs:-inconnu}' non supporté" "Visez un dossier XFS ou EXT4." "supportés : ${SUPPORTED_FS_TYPES[*]}"
     return 1
 }
 
@@ -50,7 +50,7 @@ check_not_root_fs() {
         warn "La cible est sur le FS racine (autorisé par ALLOW_ROOT_FS)."
         return 0
     fi
-    err "$1 est sur le système de fichiers racine (disque non monté ?). Refus."
+    err "$1 est sur le système de fichiers racine : refus." "Montez le disque, ou autorisez la racine avec ALLOW_ROOT_FS." "le disque n'est peut-être pas monté"
     return 1
 }
 
@@ -58,7 +58,7 @@ check_mounted_rw() {
     local opts
     opts=$(fs_options "$1")
     [[ ",$opts," == *",rw,"* ]] && return 0
-    err "$(fs_target "$1") est monté en lecture seule."
+    err "$(fs_target "$1") est monté en lecture seule." "Remontez-le en lecture-écriture (mount -o remount,rw)."
     return 1
 }
 
@@ -72,7 +72,7 @@ check_ssd_warning() {
         warn "Forcé par --force-ssd / ALLOW_SSD_DEFRAG : à vos risques et périls."
         return 0
     fi
-    err "Défragmentation refusée pour protéger un SSD possible (--force-ssd pour passer outre)."
+    err "Défragmentation refusée pour protéger un SSD possible" "--force-ssd pour passer outre (déconseillé)." "elle use la mémoire flash sans gain"
     return 1
 }
 
@@ -83,7 +83,7 @@ check_required_tools() {
         command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
     done
     if (( ${#missing[@]} > 0 )); then
-        err "Outils manquants : ${missing[*]} (sudo apt install xfsprogs e2fsprogs util-linux)"
+        err "Outils manquants : ${missing[*]}" "Installez xfsprogs, e2fsprogs et util-linux (sudo apt install xfsprogs e2fsprogs util-linux)."
         return 1
     fi
     ok "Outils requis présents"
@@ -95,7 +95,7 @@ check_required_tools() {
 
 run_security_checks() {
     local target="$1"
-    title "🔒 VÉRIFICATIONS DE SÉCURITÉ"
+    title "Vérifications de sécurité"
     # Refus de sécurité : retour 1 (main sort en EXIT_REFUSED) ; outil du FS absent :
     # EXIT_DEPENDENCY (main le reprend tel quel)
     { check_directory_exists "$target" &&
@@ -105,7 +105,7 @@ run_security_checks() {
       check_ssd_warning "$target"; } || return 1
     check_required_tools "$target" || return "$EXIT_DEPENDENCY"
     check_disk_health "$target" || return 1
-    ok "TOUTES LES VÉRIFICATIONS PASSÉES"
+    ok "Toutes les vérifications sont passées"
 }
 
 # Montages XFS/EXT4 candidats (hors racine), un par ligne

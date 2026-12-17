@@ -17,33 +17,38 @@ _ask_uint() {
     printf '%s\n' "$value"
 }
 
+# Ligne du menu : toujours affichée (le menu n'existe que pour un humain devant un
+# terminal), jamais au journal, quel que soit -q ; titre peint en bleu si la couleur est permise.
+_menu()       { _out_line "$OUT_FD" "$*"; }
+_menu_title() { _out_line "$OUT_FD" ""; _out_paint "$OUT_FD" blue "$*"; _out_line "$OUT_FD" "$_OUT_P"; }
+
 run_maintenance() {
     local target="$1" csv="$2" choice n selection fs
     local -a nums=()
     fs=$(fs_type "$target")
     while true; do
         monitor_should_stop && { STOPPED_BY_MONITOR=true; err "Surveillance : $(monitor_stop_reason)"; return 0; }
-        title "🔧 MENU DE MAINTENANCE — dry-run : $(is_true "$DRY_RUN" && echo ACTIVÉ || echo désactivé)"
-        log "   1) Défragmenter les ${DEFAULT_TOP_LIMIT} premiers fichiers éligibles"
-        log "   2) Défragmenter tous les fichiers au-delà d'un seuil d'extents"
-        log "   3) Choisir des fichiers dans le classement"
-        log "   4) Afficher le classement (TOP 20)"
-        log "   5) Relancer le scan"
-        log "   6) État de l'espace libre"
-        [[ "$fs" == xfs ]] && log "   7) Défragmentation globale du disque (xfs_fsr, max ${GLOBAL_FSR_TIMEOUT_SEC}s)"
-        log "   d) Basculer le mode dry-run"
-        log "   q) Quitter"
+        _menu_title "MENU DE MAINTENANCE — simulation (dry-run) : $(is_true "$DRY_RUN" && echo ACTIVÉE || echo désactivée)"
+        _menu "   1) Défragmenter les ${DEFAULT_TOP_LIMIT} premiers fichiers éligibles"
+        _menu "   2) Défragmenter tous les fichiers au-delà d'un seuil d'extents"
+        _menu "   3) Choisir des fichiers dans le classement"
+        _menu "   4) Afficher le classement (TOP 20)"
+        _menu "   5) Relancer le scan"
+        _menu "   6) État de l'espace libre"
+        [[ "$fs" == xfs ]] && _menu "   7) Défragmentation globale du disque (xfs_fsr, max ${GLOBAL_FSR_TIMEOUT_SEC}s)"
+        _menu "   d) Basculer le mode dry-run"
+        _menu "   q) Quitter"
         read -rp "   Votre choix : " choice || return 0     # EOF (Ctrl+D) = quitter
         case "$choice" in
             1) process_csv_rows "$DEFAULT_TOP_LIMIT" "$DEFAULT_MIN_EXTENTS" "$csv" "$target" ;;
             2) n=$(_ask_uint "Nombre minimum d'extents" 2 5) &&
                    process_csv_rows 0 "$n" "$csv" "$target" ;;
-            3) display_top "$csv" 20
+            3) display_top "$csv" 20 show
                read -rp "   Numéros séparés par des espaces (ex: 1 3 5) : " selection
                read -ra nums <<< "$selection"
                (( ${#nums[@]} > 0 )) && process_selected_rows "$csv" "$target" "${nums[@]}" ;;
-            4) display_top "$csv" 20 ;;
-            5) scan_filesystem "$target" "$csv" && display_top "$csv" "$DEFAULT_TOP_LIMIT" ;;
+            4) display_top "$csv" 20 show ;;
+            5) scan_filesystem "$target" "$csv" && display_top "$csv" "$DEFAULT_TOP_LIMIT" show ;;
             6) display_free_space_status "$target" ;;
             7) if [[ "$fs" == xfs ]]; then
                    read -rp "   Confirmer la défragmentation globale ? (o/N) : " n
@@ -56,8 +61,8 @@ run_maintenance() {
                      DRY_RUN=false
                      if check_disk_health "$target"; then warn "Dry-run DÉSACTIVÉ : les fichiers seront modifiés"
                      else DRY_RUN=true; err "Dry-run maintenu (--force-health pour passer outre)"; fi
-                 else DRY_RUN=true; ok "Dry-run ACTIVÉ : opérations simulées"; fi ;;
-            q|Q|'') log "✋ Au revoir !"; return 0 ;;
+                 else DRY_RUN=true; out_mark ok "Dry-run ACTIVÉ : opérations simulées"; fi ;;
+            q|Q|'') log "Au revoir !"; return 0 ;;
             *) err "Choix invalide" ;;
         esac || true
     done

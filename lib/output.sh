@@ -1,0 +1,325 @@
+# shellcheck shell=bash
+################################################################################
+# CONSOLE AND LOG / CONSOLE ET JOURNAL - AcmeFrag
+#
+# EN: One place for everything the user reads and everything written to the log.
+#     Console (human output) goes to the file descriptor OUT_FD (stdout by
+#     default; the JSON mode will point it at stderr), errors always go to
+#     stderr. Every console message is also written to the log, whatever the
+#     verbosity: the log is the full record, the console is the summary.
+#       VERBOSITY 0 (-q)  : errors and the final verdict only
+#       VERBOSITY 1       : steps, warnings, errors, verdict (default)
+#       VERBOSITY >= 2 (-v): per-file lines, TOP list, monitor status, details
+#     Colour only when the stream is a terminal and neither --no-color nor the
+#     NO_COLOR environment variable (any non-empty value) is set. The marks
+#     (check, bang, cross) are always shown; nothing else is decorative.
+#     Log: <state>/acmefrag.log, one line per message,
+#     "YYYY-MM-DDTHH:MM:SS+hh:mm LEVEL message", LEVEL in DEBUG|INFO|WARN|ERROR.
+#     Rotation at 1 MiB, 5 files kept (.1 to .5), done by the main process only;
+#     other processes (the monitor) only append one short line at a time.
+#     If the log cannot be written, one warning goes to stderr and the run
+#     continues: the log is not a safety mechanism.
+#     User-facing texts are still in French here; they move to the message
+#     catalogue with the language work.
+#
+# FR: Un seul endroit pour tout ce que l'utilisateur lit et tout ce qui va au
+#     journal. La console (sortie pour humains) va sur le descripteur OUT_FD
+#     (stdout par défaut ; le mode JSON le dirigera vers stderr), les erreurs
+#     vont toujours sur stderr. Tout message de console va aussi au journal,
+#     quelle que soit la verbosité : le journal est le récit complet, la console
+#     le résumé.
+#       VERBOSITY 0 (-q)  : erreurs et verdict final seulement
+#       VERBOSITY 1       : étapes, avertissements, erreurs, verdict (défaut)
+#       VERBOSITY >= 2 (-v) : lignes par fichier, TOP, surveillance, détails
+#     Couleur seulement si le flux est un terminal et que ni --no-color ni la
+#     variable NO_COLOR (toute valeur non vide) n'est posée. Les marques
+#     (coche, point d'exclamation, croix) restent toujours ; rien d'autre
+#     n'est décoratif.
+#     Journal : <état>/acmefrag.log, une ligne par message,
+#     "AAAA-MM-JJTHH:MM:SS+hh:mm NIVEAU message", NIVEAU parmi
+#     DEBUG|INFO|WARN|ERROR. Rotation à 1 Mio, 5 fichiers gardés (.1 à .5),
+#     faite par le processus principal seul ; les autres (la surveillance) ne
+#     font qu'ajouter une ligne courte à la fois. Si le journal est
+#     inscriptible nulle part : un avertissement sur stderr, l'exécution
+#     continue (le journal n'est pas un mécanisme de sécurité).
+#     Les textes affichés sont encore en français ici ; ils iront au catalogue
+#     de messages avec le travail sur les langues.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jean-Philippe Reculeau — voir LICENSE
+################################################################################
+
+# EN: Defaults that survive a second "source" of this file (tests do it).
+# FR: Valeurs par défaut qui survivent à un second « source » (les tests le font).
+: "${VERBOSITY:=1}" "${CLI_NO_COLOR:=}" "${OUT_FD:=1}"
+: "${LOG_FILE:=}" "${LOG_OK:=false}" "${LOG_WARNED:=}" "${LOG_SIZE:=-1}" "${LOG_OWNER_PID:=}"
+: "${LOG_MAX_BYTES:=1048576}" "${LOG_KEEP:=5}" "${STEP_T0:=$SECONDS}" "${LOG_WRITES:=0}"
+
+# EN: Labels of the three-part error (to move to the catalogue).
+# FR: Libellés de l'erreur en trois parties (à déplacer vers le catalogue).
+OUT_LABEL_WHY="Pourquoi"
+OUT_LABEL_TODO="À faire"
+
+# --- Colour / Couleur ---------------------------------------------------------
+
+# EN: Is colour allowed on file descriptor $1? Terminal, no --no-color, no NO_COLOR.
+# FR: La couleur est-elle permise sur le descripteur $1 ? Terminal, ni --no-color ni NO_COLOR.
+_out_color() {
+    [[ -t "$1" && -z "${CLI_NO_COLOR:-}" && -z "${NO_COLOR:-}" ]]
+}
+
+# EN: Sets _OUT_P to text $3, painted in colour $2 when allowed on descriptor $1.
+# FR: Pose _OUT_P au texte $3, peint en couleur $2 si le descripteur $1 le permet.
+_out_paint() {
+    local code
+    _OUT_P="$3"
+    _out_color "$1" || return 0
+    case "$2" in
+        red) code=31 ;; green) code=32 ;; yellow) code=33 ;; blue) code=34 ;; *) return 0 ;;
+    esac
+    printf -v _OUT_P '\e[%sm%s\e[0m' "$code" "$3"
+}
+
+# EN: Writes one line to descriptor $1. A write error is not fatal here.
+# FR: Écrit une ligne sur le descripteur $1. Une erreur d'écriture n'est pas fatale ici.
+_out_line() {
+    printf '%s\n' "$2" >&"$1" || true
+}
+
+# EN: Mark (check, bang, cross) and colour of a status ok|warn|fail.
+# FR: Marque (coche, point d'exclamation, croix) et couleur d'un statut ok|warn|fail.
+_out_status() {
+    case "$1" in
+        ok)   _OUT_MARK="✓" _OUT_COLOR=green ;;
+        warn) _OUT_MARK="!" _OUT_COLOR=yellow ;;
+        *)    _OUT_MARK="✗" _OUT_COLOR=red ;;
+    esac
+}
+
+# EN: A mark line "<mark> message" on descriptor $2, painted by status $1.
+# FR: Une ligne « <marque> message » sur le descripteur $2, peinte selon le statut $1.
+_out_mark_line() {
+    _out_status "$1"
+    _out_paint "$2" "$_OUT_COLOR" "$_OUT_MARK $3"
+    _out_line "$2" "$_OUT_P"
+}
+
+# --- Console ------------------------------------------------------------------
+
+# EN: Plain information, default level and above. Log: INFO.
+# FR: Information simple, niveau par défaut et au-dessus. Journal : INFO.
+out_info() {
+    log_write INFO "$1"
+    if (( VERBOSITY >= 1 )); then _out_line "$OUT_FD" "$1"; fi
+    return 0
+}
+
+# EN: Detail, shown from -v only, always logged ($2 = log level, INFO by default;
+#     DEBUG for the raw messages of external tools).
+# FR: Détail, affiché à partir de -v seulement, toujours journalisé ($2 = niveau
+#     du journal, INFO par défaut ; DEBUG pour les messages bruts des outils externes).
+out_detail() {
+    log_write "${2:-INFO}" "$1"
+    if (( VERBOSITY >= 2 )); then _out_line "$OUT_FD" "$1"; fi
+    return 0
+}
+
+# EN: Success note, shown from -v ("✓ message"). Log: INFO.
+# FR: Note de réussite, affichée à partir de -v (« ✓ message »). Journal : INFO.
+out_ok() {
+    log_write INFO "$1"
+    if (( VERBOSITY >= 2 )); then _out_mark_line ok "$OUT_FD" "$1"; fi
+    return 0
+}
+
+# EN: Warning, default level and above, on the human stream. Log: WARN.
+# FR: Avertissement, niveau par défaut et au-dessus, sur le flux humain. Journal : WARN.
+out_warn() {
+    log_write WARN "$1"
+    if (( VERBOSITY >= 1 )); then _out_mark_line warn "$OUT_FD" "$1"; fi
+    return 0
+}
+
+# EN: A mark line that must be visible at the default level ($1 = ok|warn|fail,
+#     $2 = text): user feedback, such as the result of a menu action.
+# FR: Une ligne à marque visible au niveau par défaut ($1 = ok|warn|fail,
+#     $2 = texte) : retour à l'utilisateur, comme le résultat d'une action du menu.
+out_mark() {
+    case "$1" in ok) log_write INFO "$2" ;; warn) log_write WARN "$2" ;; *) log_write ERROR "$2" ;; esac
+    if [[ "$1" == fail ]]; then _out_mark_line fail 2 "$2"
+    elif (( VERBOSITY >= 1 )); then _out_mark_line "$1" "$OUT_FD" "$2"; fi
+    return 0
+}
+
+# EN: Error on stderr at every verbosity, in up to three parts: what ($1),
+#     what to do ($2, optional), why ($3, optional). Log: ERROR.
+# FR: Erreur sur stderr à toute verbosité, en trois parties au plus : quoi ($1),
+#     quoi faire ($2, facultatif), pourquoi ($3, facultatif). Journal : ERROR.
+out_error() {
+    local entry="$1"
+    [[ -z "${3:-}" ]] || entry+=" — ${OUT_LABEL_WHY} : $3"
+    [[ -z "${2:-}" ]] || entry+=" — ${OUT_LABEL_TODO} : $2"
+    log_write ERROR "$entry"
+    _out_mark_line fail 2 "$1"
+    [[ -z "${3:-}" ]] || _out_line 2 "  ${OUT_LABEL_WHY} : $3"
+    [[ -z "${2:-}" ]] || _out_line 2 "  ${OUT_LABEL_TODO} : $2"
+    return 0
+}
+
+# EN: Section title, shown from -v (blank line, then the text).
+# FR: Titre de section, affiché à partir de -v (ligne vide, puis le texte).
+out_title() {
+    log_write INFO "$1"
+    if (( VERBOSITY >= 2 )); then
+        _out_line "$OUT_FD" ""
+        _out_paint "$OUT_FD" blue "$1"
+        _out_line "$OUT_FD" "$_OUT_P"
+    fi
+    return 0
+}
+
+# EN: Seconds as 7s, 1m05s, 2h03m.
+# FR: Secondes sous la forme 7s, 1m05s, 2h03m.
+_out_duration() {
+    local s="$1"
+    if [[ ! "$s" =~ ^[0-9]+$ ]]; then _OUT_DUR="$s"
+    elif (( s < 60 )); then _OUT_DUR="${s}s"
+    elif (( s < 3600 )); then printf -v _OUT_DUR '%dm%02ds' $((s / 60)) $((s % 60))
+    else printf -v _OUT_DUR '%dh%02dm' $((s / 3600)) $((s % 3600 / 60)); fi
+}
+
+# EN: One finished step: "<mark> name (duration)". $2 = ok|warn|fail, $3 = seconds.
+#     A failed step goes to stderr at every verbosity, the others to the human
+#     stream from the default level.
+# FR: Une étape terminée : « <marque> nom (durée) ». $2 = ok|warn|fail, $3 = secondes.
+#     Une étape en échec va sur stderr à toute verbosité, les autres sur le flux
+#     humain dès le niveau par défaut.
+out_step() {
+    local level=INFO
+    _out_duration "${3:-0}"
+    [[ "$2" == warn ]] && level=WARN
+    [[ "$2" == ok || "$2" == warn ]] || level=ERROR
+    log_write "$level" "step: $1 ($_OUT_DUR) [$2]"
+    if [[ "$2" == ok || "$2" == warn ]]; then
+        if (( VERBOSITY >= 1 )); then _out_mark_line "$2" "$OUT_FD" "$1 ($_OUT_DUR)"; fi
+    else
+        _out_mark_line fail 2 "$1 ($_OUT_DUR)"
+    fi
+    return 0
+}
+
+# EN: Time a step: step_begin, then step_end NAME STATUS.
+# FR: Chronométrer une étape : step_begin, puis step_end NOM STATUT.
+step_begin() { STEP_T0=$SECONDS; }
+step_end()   { out_step "$1" "$2" $((SECONDS - STEP_T0)); }
+
+# EN: Final verdict line, shown at every verbosity ($1 = ok|warn|fail, $2 = text).
+#     A failure goes to stderr, the others to the human stream.
+# FR: Ligne de verdict final, affichée à toute verbosité ($1 = ok|warn|fail, $2 = texte).
+#     Un échec va sur stderr, les autres sur le flux humain.
+out_verdict() {
+    case "$1" in ok) log_write INFO "verdict: $2" ;; warn) log_write WARN "verdict: $2" ;; *) log_write ERROR "verdict: $2" ;; esac
+    if [[ "$1" == ok || "$1" == warn ]]; then _out_mark_line "$1" "$OUT_FD" "$2"
+    else _out_mark_line fail 2 "$2"; fi
+    return 0
+}
+
+# EN: A line that must reach the human stream at every verbosity, unchanged
+#     (the --health summary line, parsed by external wrappers). Log: INFO.
+# FR: Une ligne qui doit atteindre le flux humain à toute verbosité, telle quelle
+#     (la ligne de bilan de --health, lue par des enveloppes externes). Journal : INFO.
+out_final() {
+    log_write INFO "$1"
+    _out_line "$OUT_FD" "$1"
+    return 0
+}
+
+# EN: Where the log is, for the verdict line.
+# FR: Où est le journal, pour la ligne de verdict.
+log_note() {
+    if [[ "$LOG_OK" == true ]]; then printf 'Journal : %s\n' "$LOG_FILE"
+    else printf 'journal indisponible\n'; fi
+}
+
+# --- Log / Journal ------------------------------------------------------------
+
+# EN: First failure to write the log: one warning on stderr, then silence.
+#     $1 = reason. The run goes on.
+# FR: Premier échec d'écriture du journal : un avertissement sur stderr, puis plus
+#     rien. $1 = raison. L'exécution continue.
+_log_unavailable() {
+    LOG_OK=false
+    [[ -z "$LOG_WARNED" ]] || return 0
+    LOG_WARNED=1
+    local why="${1:-erreur d écriture}"
+    _out_mark_line warn 2 "Journal indisponible (${LOG_FILE} : ${why}) ; l'exécution continue sans journal."
+}
+
+# EN: Opens the log (creates it with mode 0600) and rotates it if it is already
+#     too big. $1 = file. The caller has checked the trust of the path.
+# FR: Ouvre le journal (le crée en 0600) et le fait tourner s'il est déjà trop
+#     gros. $1 = fichier. L'appelant a contrôlé la confiance du chemin.
+log_init() {
+    local reason
+    LOG_FILE="$1" LOG_OK=true LOG_WARNED="" LOG_SIZE=-1 LOG_OWNER_PID="$BASHPID"
+    if ! reason=$( { ( umask 077; : >> "$LOG_FILE" ) 2>&1; } ); then
+        _log_unavailable "${reason##*: }"
+        return 0
+    fi
+    LOG_SIZE=$(stat -c %s -- "$LOG_FILE" 2>/dev/null) || LOG_SIZE=0
+    if (( LOG_SIZE >= LOG_MAX_BYTES )); then _log_rotate; fi
+    return 0
+}
+
+# EN: .4 becomes .5 ... the log becomes .1 (the oldest, .5, is dropped), then a new
+#     empty log is created with mode 0600.
+# FR: .4 devient .5 ... le journal devient .1 (le plus ancien, .5, est supprimé),
+#     puis un journal vide est recréé en 0600.
+_log_rotate() {
+    local i
+    {
+        rm -f -- "${LOG_FILE}.${LOG_KEEP}"
+        for (( i = LOG_KEEP - 1; i >= 1; i-- )); do
+            if [[ -e "${LOG_FILE}.${i}" ]]; then mv -f -- "${LOG_FILE}.${i}" "${LOG_FILE}.$((i + 1))"; fi
+        done
+        mv -f -- "$LOG_FILE" "${LOG_FILE}.1"
+        ( umask 077; : >> "$LOG_FILE" )
+    } 2>/dev/null || { _log_unavailable "rotation impossible"; return 0; }
+    chmod 0600 -- "$LOG_FILE" 2>/dev/null || true
+    LOG_SIZE=0
+}
+
+# EN: Writes one line "ISO-8601 LEVEL message" to the log. $1 = LEVEL, $2 = message.
+#     Control characters become "?" (one message, one line; no terminal sequence in
+#     the file). No-op until log_init succeeded. Only the process that opened the
+#     log rotates it; any other one just appends.
+# FR: Écrit une ligne « ISO-8601 NIVEAU message » au journal. $1 = NIVEAU, $2 = message.
+#     Les caractères de contrôle deviennent « ? » (un message, une ligne ; aucune
+#     séquence de terminal dans le fichier). Sans effet tant que log_init n'a pas
+#     réussi. Seul le processus qui a ouvert le journal le fait tourner ; les
+#     autres ajoutent seulement.
+log_write() {
+    [[ "$LOG_OK" == true ]] || return 0
+    local ts z msg line bytes
+    printf -v ts '%(%Y-%m-%dT%H:%M:%S)T' -1
+    printf -v z '%(%z)T' -1
+    msg="${2//[[:cntrl:]]/?}"
+    line="${ts}${z:0:3}:${z:3:2} ${1} ${msg}"
+    { local LC_ALL=C; bytes=$(( ${#line} + 1 )); }
+    if [[ "$BASHPID" == "$LOG_OWNER_PID" ]]; then
+        # EN: the counter does not see the lines other processes append: measure
+        #     for real now and then. / FR : le compteur ne voit pas les lignes
+        #     ajoutées par d'autres processus : mesurer pour de bon de temps à autre.
+        LOG_WRITES=$((LOG_WRITES + 1))
+        if (( LOG_SIZE < 0 || LOG_WRITES % 64 == 0 )); then
+            LOG_SIZE=$(stat -c %s -- "$LOG_FILE" 2>/dev/null) || LOG_SIZE=0
+        fi
+        if (( LOG_SIZE >= LOG_MAX_BYTES )); then _log_rotate; [[ "$LOG_OK" == true ]] || return 0; fi
+    fi
+    if printf '%s\n' "$line" >> "$LOG_FILE" 2>/dev/null; then
+        if [[ "$BASHPID" == "$LOG_OWNER_PID" ]]; then LOG_SIZE=$((LOG_SIZE + bytes)); fi
+    else
+        _log_unavailable "écriture impossible"
+    fi
+    return 0
+}

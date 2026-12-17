@@ -60,16 +60,17 @@ _dedupe_inodes() {
 
 # Écrit sur stdout "extents<TAB>chemin" pour chaque fichier à >= 2 extents.
 # $2 = fichier des noms ignorés, $3 = fichier des statistiques (voir
-# _dedupe_inodes ; « total » = nombre d'inodes analysés y est ajouté).
+# _dedupe_inodes ; « total » = nombre d'inodes analysés y est ajouté), $4 =
+# fichier qui reçoit les messages d'erreur de filefrag (défaut : écartés).
 _scan_extents() {
-    local target="$1" links="$2" stats="$3"
+    local target="$1" links="$2" stats="$3" errs="${4:-/dev/null}"
     local -a excl=()
     mapfile -d '' -t excl < <(_find_exclude_args)
     # `filefrag` sort en erreur (code != 0) dès qu'un fichier est illisible : ce
     # n'est pas bloquant pour un scan, d'où le `|| true` sur la seule étape xargs.
     find "$target" -xdev -type f -size +0 "${excl[@]}" -printf '%D:%i %n %s %p\0' \
         | _dedupe_inodes "$links" "$stats" \
-        | { xargs -0 -r filefrag 2>/dev/null || true; } \
+        | { xargs -0 -r filefrag 2>>"$errs" || true; } \
         | parse_filefrag \
         | ST="$stats" awk -F'\t' '{ total++ } $1 >= 2 { print }
                                    END { printf "total\t%d\n", total >> ENVIRON["ST"] }'
@@ -96,34 +97,52 @@ _scan_rows() {
 # Noms ignorés par le dernier scan (autres noms d'un inode déjà mesuré)
 SCAN_LINKS_SKIPPED=0
 
+# Messages d'erreur de filefrag ($1 = fichier) : au journal en DEBUG (50 premiers,
+# sans séquence de terminal), un résumé à partir de -v ; la console par défaut
+# n'en dit rien (fichiers illisibles : bruit normal d'un scan).
+_scan_report_errors() {
+    local n line i=0
+    n=$(wc -l < "$1")
+    (( n > 0 )) || return 0
+    while IFS= read -r line && (( i < 50 )); do
+        log_write DEBUG "filefrag : $(printable "$line")"; i=$((i + 1))
+    done < "$1"
+    out_detail "filefrag : ${n} message(s) d'erreur (fichiers illisibles ou disparus pendant le scan)" DEBUG
+}
+
 # Scan complet -> CSV. $1 = cible, $2 = fichier CSV
 scan_filesystem() {
-    local target="$1" csv="$2" tmp stats links list total multi shared
-    title "🔍 Analyse de la fragmentation ($(fs_type "$target")) sur : $target"
-    log "---   ⏳ Peut prendre plusieurs minutes selon le nombre de fichiers…"
+    local target="$1" csv="$2" tmp stats links list errs total multi shared a b
+    step_begin
+    out_title "Analyse de la fragmentation ($(fs_type "$target")) sur : $target"
+    out_detail "Peut prendre plusieurs minutes selon le nombre de fichiers…"
 
     tmp=$(mktemp "${csv}.XXXXXX")
     stats=$(mktemp "${csv}.stats.XXXXXX")
     links=$(mktemp "${csv}.links.XXXXXX")
     list=$(mktemp "${csv}.list.XXXXXX")       # créés ici : connus de cleanup après un Ctrl+C
-    TMP_FILES+=("$tmp" "$stats" "$links" "$list")
+    errs=$(mktemp "${csv}.errs.XXXXXX")
+    TMP_FILES+=("$tmp" "$stats" "$links" "$list" "$errs")
     {
         printf '%s\n' "$CSV_HEADER"
-        _scan_extents "$target" "$links" "$stats" | _scan_rows "$target" "$list" | sort -t $'\t' -k2,2rn -k1,1rn
+        _scan_extents "$target" "$links" "$stats" "$errs" | _scan_rows "$target" "$list" | sort -t $'\t' -k2,2rn -k1,1rn
     } > "$tmp"
     mv -f -- "$tmp" "$csv"      # écriture atomique : jamais de rapport à moitié écrit
 
     multi=$(scan_stat multi "$stats"); shared=$(scan_stat shared "$stats")
     SCAN_LINKS_SKIPPED=$(scan_stat links "$stats")
     : "${multi:=0}" "${shared:=0}" "${SCAN_LINKS_SKIPPED:=0}"
-    awk -F'\t' '{ printf "   🔗 %s : déjà traité via %s\n", $1, $2 }' "$links"
+    while IFS=$'\t' read -r a b; do
+        out_detail "$(printable "$a") : déjà traité via $(printable "$b")"
+    done < "$links"
+    _scan_report_errors "$errs"
     total=$(scan_stat total "$stats")
-    ok "Scan terminé : $(csv_count "$csv") fichier(s) fragmenté(s) sur ${total:-?} analysé(s)"
     if (( multi > 0 )); then   # inodes à plusieurs noms sur le disque (pas forcément tous dans la cible)
-        log "      Fichiers multi-noms : ${multi} ($(human_size "$shared") partagés) · liens ignorés : ${SCAN_LINKS_SKIPPED}"
+        out_detail "Fichiers multi-noms : ${multi} ($(human_size "$shared") partagés) · liens ignorés : ${SCAN_LINKS_SKIPPED}"
     fi
-    log "      Rapport : $csv"
-    rm -f -- "$stats" "$links" "$list"
+    out_detail "Rapport : $csv"
+    step_end "Analyse : $(csv_count "$csv") fichier(s) fragmenté(s) sur ${total:-?} analysé(s)" ok
+    rm -f -- "$stats" "$links" "$list" "$errs"
 }
 
 # Nombre de lignes de données du CSV
@@ -135,10 +154,11 @@ csv_row() { sed -n "$(( $2 + 1 ))p" "$1"; }
 # NB : les lectures du CSV se font directement sur le fichier (pas de `tail | head`) :
 # un lecteur qui s'arrête tôt provoquerait un SIGPIPE en amont (code 141).
 
-# Supprime les rapports et journaux plus anciens que REPORT_MAX_AGE_DAYS
+# Supprime les rapports CSV plus anciens que REPORT_MAX_AGE_DAYS. Le journal
+# (<état>/acmefrag.log) tourne tout seul ; les anciens journaux par jour de
+# REPORT_DIR (4.x) ne sont ni migrés ni supprimés.
 clean_old_reports() {
-    log "---   🧹 Nettoyage des rapports de plus de ${REPORT_MAX_AGE_DAYS} jours"
-    find "$REPORT_DIR" -maxdepth 1 -type f \
-        \( -name 'fragmentation_*.csv' -o -name 'acmefrag_*.log' \) \
+    out_detail "Nettoyage des rapports de plus de ${REPORT_MAX_AGE_DAYS} jours"
+    find "$REPORT_DIR" -maxdepth 1 -type f -name 'fragmentation_*.csv' \
         -mtime +"$REPORT_MAX_AGE_DAYS" -delete
 }

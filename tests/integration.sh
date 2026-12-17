@@ -44,7 +44,7 @@ make_fragmented() {
 
 run_acme() {  # lance AcmeFrag comme le ferait cron : pas de TTY, pas de TERM
     env -u TERM ACMEFRAG_REPORT_DIR="$WORK/reports" ACMEFRAG_MIN_FILE_AGE_MIN=60 \
-        "$ACME" "$@" < /dev/null > "$WORK/out.log" 2>&1
+        "$ACME" -v "$@" < /dev/null > "$WORK/out.log" 2>&1
 }
 
 test_fs() {
@@ -73,7 +73,7 @@ test_fs() {
 
     rc=0; run_acme "$MNT" --dry-run --no-monitor --force-ssd || rc=$?
     check "$fs : dry-run hors TTY -> code 0" test "$rc" -eq 0
-    check "$fs : dry-run en mode auto" grep -q "MODE AUTOMATIQUE" "$WORK/out.log"
+    check "$fs : dry-run en mode auto" grep -q "Mode automatique" "$WORK/out.log"
     check "$fs : dry-run ne modifie rien" test "$(extents "$MNT/data/vieux A.bin")" -eq "$a0"
     local csv; csv="$WORK/reports/fragmentation_$(date +%Y-%m-%d).csv"
     check "$fs : CSV produit" test -s "$csv"
@@ -85,12 +85,12 @@ test_fs() {
     rc=0; run_acme "$MNT/data" -s 0 --no-monitor --force-ssd || rc=$?
     check "$fs : défragmentation réelle -> code 0" test "$rc" -eq 0
     check "$fs : 'vieux A' défragmenté ($a0 -> $(extents "$MNT/data/vieux A.bin"))" test "$(extents "$MNT/data/vieux A.bin")" -lt "$a0"
-    check "$fs : 'vieux A' traité une seule fois (deux noms)" test "$(grep -c '^⏳.*vieux A.bin' "$WORK/out.log")" -eq 1
+    check "$fs : 'vieux A' traité une seule fois (deux noms)" test "$(grep -c '^\[[0-9:]\{8\}\] .*vieux A.bin' "$WORK/out.log")" -eq 1
     check "$fs : nom avec ': ' traité ($b0 -> $(extents "$MNT/data/vieux: B.bin"))" test "$(extents "$MNT/data/vieux: B.bin")" -lt "$b0"
     check "$fs : lien seul restant défragmenté ($o0 -> $(extents "$MNT/data/copie/a/orphelin.bin"))" \
         test "$(extents "$MNT/data/copie/a/orphelin.bin")" -lt "$o0"
     check "$fs : fichier récent protégé" test "$(extents "$MNT/data/recent.bin")" -eq "$r0"
-    check "$fs : journal écrit" test -s "$WORK/reports/acmefrag_$(date +%Y-%m-%d).log"
+    check "$fs : journal écrit" test -s "$WORK/etat/acmefrag.log"
 
     # Santé : un périphérique loop n'a pas de SMART -> mesure impossible (code 13), sans historique
     rc=0; run_acme "$MNT" --health || rc=$?
@@ -179,7 +179,7 @@ test_fs() {
     fi
 
     umount "$MNT"; losetup -d "$LOOP"; MNT="" LOOP=""
-    check "$fs : aucune erreur inattendue" not grep -q "Erreur inattendue" "$WORK/reports/acmefrag_$(date +%Y-%m-%d).log"
+    check "$fs : aucune erreur inattendue" not grep -q "Erreur inattendue" "$WORK/etat/acmefrag.log"
 }
 
 # FS racine / non supporté : refus (code 8)

@@ -92,7 +92,7 @@ readonly UNTRUSTED_WHY="n'appartient pas à un compte de confiance (root, ou l'u
 # Code 8, posé ici car lib/common.sh (qui reprend cette valeur) n'est pas encore chargé
 readonly EXIT_UNTRUSTED=8
 
-for _f in "$ACMEFRAG_SELF" "${ACMEFRAG_HOME}/lib/common.sh"; do
+for _f in "$ACMEFRAG_SELF" "${ACMEFRAG_HOME}/lib/common.sh" "${ACMEFRAG_HOME}/lib/output.sh"; do
     root_may_use "$_f" || {
         printf '   ❌ Refus : %s %s (voir README, « Sécurité »).\n' "$_f" "$UNTRUSTED_WHY" >&2
         exit "$EXIT_UNTRUSTED"
@@ -383,7 +383,7 @@ on_error() {
 on_interrupt() {
     trap - INT TERM
     [[ -z "${CHILD_PID:-}" ]] || kill -TERM "$CHILD_PID" 2>/dev/null || true
-    printf '\n%s\n      Bye ! Bye ! (interrompu)\n%s\n' "$RULE" "$RULE"
+    out_verdict warn "Interrompu. $(log_note)"
     exit "$1"
 }
 
@@ -402,12 +402,18 @@ acquire_lock() {
     flock -n "$LOCK_FD" || die "$EXIT_LOCKED" "Une autre instance d'AcmeFrag est en cours."
 }
 
-# Journal persistant : tout est dupliqué dans le fichier, rien n'est caché à
-# l'écran. Refus d'un lien symbolique : root ajouterait le journal à sa cible.
+# Journal persistant (<état>/acmefrag.log) : tout ce qui est affiché y est aussi
+# écrit, avec les détails que la console cache (voir lib/output.sh). Refus d'un
+# lien symbolique ou d'un fichier spécial : root ajouterait le journal à sa cible ;
+# en root, le fichier existant et son dossier doivent être de confiance.
 start_log() {
-    [[ -L "$1" || ( -e "$1" && ! -f "$1" ) ]] && die "$EXIT_UNTRUSTED" "Journal refusé (lien symbolique ou fichier spécial) : $1"
-    # Couleurs à l'écran seulement : retirées de la copie écrite dans le fichier
-    exec > >(tee >(LC_ALL=C sed -u $'s/\e\\[[0-9;]*m//g' >> "$1")) 2>&1
+    local f="$1"
+    [[ -L "$f" || ( -e "$f" && ! -f "$f" ) ]] && die "$EXIT_UNTRUSTED" "Journal refusé (lien symbolique ou fichier spécial) : $f"
+    root_may_use "${f%/*}" || die "$EXIT_UNTRUSTED" "Journal refusé : ${f%/*} $UNTRUSTED_WHY."
+    if [[ -e "$f" ]]; then
+        root_may_use "$f" || die "$EXIT_UNTRUSTED" "Journal refusé : $f $UNTRUSTED_WHY."
+    fi
+    log_init "$f"
 }
 
 # En root, ne charger que du code qu'aucun autre compte (hors utilisateur sudo)
@@ -439,7 +445,7 @@ run_health_mode() {
     [[ -n "$CLI_DRY_RUN" ]] && ignored+=" --dry-run"
     [[ -n "$CLI_MODE" ]] && ignored+=" --$CLI_MODE"
     [[ -z "$ignored" ]] || warn "Ignoré avec --health (lecture seule) :$ignored"
-    printf '%s\n   🩺 ACMEFRAG v%s — santé du disque — %s\n%s\n' "$RULE" "$ACMEFRAG_VERSION" "$(date '+%Y-%m-%d %H:%M:%S')" "$RULE"
+    out_info "AcmeFrag v${ACMEFRAG_VERSION} — santé du disque — $(date '+%Y-%m-%d %H:%M:%S')"
     if ! { check_directory_exists "$target" && check_not_root_fs "$target"; }; then
         _health_unavailable "cible $target absente ou disque non monté"
         exit "$EXIT_HEALTH_UNAVAILABLE"
@@ -530,33 +536,32 @@ main() {
     apply_qos "${ORIGINAL_ARGS[@]}"
     [[ -n "$CLI_HEALTH" ]] && run_health_mode
 
-    local mode target csv logf
+    local mode target csv
     mode=$(resolve_mode)
     target=$(resolve_target "$mode")
 
     require_state_dirs
     csv="${REPORT_DIR}/fragmentation_$(date +%Y-%m-%d).csv"
-    logf="${REPORT_DIR}/acmefrag_$(date +%Y-%m-%d).log"
-    # `tee` est lancé AVANT le verrou pour ne pas en hériter (il survit un instant au script).
-    start_log "$logf"
+    # Verrou d'abord : une seconde instance refusée ne doit ni ouvrir ni faire tourner le journal de la première
     acquire_lock
+    start_log "${STATE_DIR}/acmefrag.log"
 
     trap cleanup EXIT
     trap 'on_interrupt "$EXIT_INTERRUPTED"' INT
     trap 'on_interrupt "$EXIT_TERMINATED"' TERM
     trap 'on_error "${LINENO}" "$?" "${BASH_COMMAND}"' ERR
 
-    printf '%s\n   🚀 ACMEFRAG v%s — %s — %s\n%s\n' "$RULE" "$ACMEFRAG_VERSION" "$(date '+%Y-%m-%d %H:%M:%S')" "$mode" "$RULE"
-    log "   Cible   : $(printable "$target")"
-    log "   Seuil   : $( (( INTEL_THRESHOLD_MO == 0 )) && echo 'désactivé' || echo "${INTEL_THRESHOLD_MO} Mo/extent" )"
-    log "   Dry-run : $DRY_RUN · QoS : $( [[ -n "${ACMEFRAG_QOS_APPLIED:-}" ]] && echo "nice ${QOS_NICE} + ionice -c${QOS_IO_CLASS}" || echo 'désactivée' )"
+    out_info "AcmeFrag v${ACMEFRAG_VERSION} — ${mode} — $(printable "$target")$(is_true "$DRY_RUN" && echo ' — simulation')"
+    out_detail "Seuil : $( (( INTEL_THRESHOLD_MO == 0 )) && echo 'désactivé' || echo "${INTEL_THRESHOLD_MO} Mo/extent" )"
+    out_detail "Simulation : $DRY_RUN · QoS : $( [[ -n "${ACMEFRAG_QOS_APPLIED:-}" ]] && echo "nice ${QOS_NICE} + ionice -c${QOS_IO_CLASS}" || echo 'désactivée' )"
 
     local checks_rc=0
+    step_begin
     run_security_checks "$target" || checks_rc=$?
     case "$checks_rc" in
-        "$EXIT_OK")         ;;
-        "$EXIT_DEPENDENCY") exit "$EXIT_DEPENDENCY" ;;   # outil du FS absent
-        *)                  exit "$EXIT_REFUSED" ;;
+        "$EXIT_OK")         step_end "Vérifications de sécurité" ok ;;
+        "$EXIT_DEPENDENCY") step_end "Vérifications de sécurité" fail; exit "$EXIT_DEPENDENCY" ;;   # outil du FS absent
+        *)                  step_end "Vérifications de sécurité" fail; exit "$EXIT_REFUSED" ;;
     esac
 
     if monitor_wanted "$mode"; then
@@ -569,7 +574,7 @@ main() {
     display_eligibility_summary "$csv"
 
     if [[ "$mode" == auto ]]; then
-        title "🤖 MODE AUTOMATIQUE : ${DEFAULT_TOP_LIMIT} premiers fichiers éligibles"
+        out_detail "Mode automatique : ${DEFAULT_TOP_LIMIT} premiers fichiers éligibles"
         process_csv_rows "$DEFAULT_TOP_LIMIT" "$DEFAULT_MIN_EXTENTS" "$csv" "$target"
     else
         run_maintenance "$target" "$csv"
@@ -579,15 +584,23 @@ main() {
     display_free_space_status "$target"
 
     if is_true "$STOPPED_BY_MONITOR"; then
-        err "Exécution interrompue par la surveillance (seuil critique atteint)."
+        out_error "Exécution interrompue par la surveillance (seuil critique atteint)." \
+            "Laissez le disque refroidir ou vérifiez sa santé (--health), puis relancez." "$(monitor_stop_reason)"
+        out_verdict fail "Arrêt par la surveillance. $(log_note)"
         exit "$EXIT_MONITOR_STOP"
     fi
     local rc=0
     session_exit_code || rc=$?
     if (( rc == EXIT_OK )); then
-        printf '\n%s\n      ✅ Maintenance terminée. Journal : %s\n%s\n' "$RULE" "$logf" "$RULE"
+        if is_true "$DRY_RUN"; then
+            out_verdict ok "Terminé (simulation) : ${STAT_SIMULATED} simulé(s), ${STAT_SKIPPED} ignoré(s), ${STAT_FAILED} échec(s). $(log_note)"
+        else
+            out_verdict ok "Terminé : ${STAT_OK} défragmenté(s), ${STAT_ALREADY} sans gain, ${STAT_SKIPPED} ignoré(s), ${STAT_FAILED} échec(s). $(log_note)"
+        fi
+    elif (( rc == EXIT_PARTIAL )); then
+        out_verdict warn "Terminé avec ${STAT_FAILED} échec(s) sur ${STAT_OK} défragmenté(s). $(log_note)"
     else
-        printf '\n%s\n      ⚠️  Maintenance terminée avec %s échec(s). Journal : %s\n%s\n' "$RULE" "$STAT_FAILED" "$logf" "$RULE"
+        out_verdict fail "Échec : ${STAT_FAILED} fichier(s) en échec, aucun traité. $(log_note)"
     fi
     exit "$rc"
 }

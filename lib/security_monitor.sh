@@ -47,7 +47,7 @@ _monitor_alerts() {
 # Boucle de surveillance (exécutée en arrière-plan)
 _monitor_loop() {
     local dev="$1" args="$2" smart="$3" parent="$4"
-    local initial_bad="NA" bad temp sys drift alerts
+    local initial_bad="NA" bad temp sys drift alerts last_alerts=""
     # Ne pas hériter du verrou : un `sleep` orphelin le garderait après la fin du script
     if [[ -n "${LOCK_FD:-}" ]]; then exec {LOCK_FD}>&-; fi
     [[ "$smart" == true ]] && read -r initial_bad _ < <(_smart_read "$dev" "$args")
@@ -61,9 +61,12 @@ _monitor_loop() {
         printf 'bad_sectors=%s\nbad_drift=%s\ndisk_temp=%s\nsystem_temp=%s\nalerts=%s\n' \
             "$bad" "$drift" "$temp" "$sys" "${alerts:-none}" > "$MONITOR_DIR/status.tmp"
         mv -f "$MONITOR_DIR/status.tmp" "$MONITOR_DIR/status"
-        if [[ -n "$alerts" ]] && is_true "$AUTO_STOP_ON_ALERT"; then
-            printf '%s\n' "$alerts" > "$MONITOR_DIR/stop"
+        if [[ -n "$alerts" ]]; then
+            # Une seule ligne courte, ajoutée au journal (la rotation reste au processus principal)
+            [[ "$alerts" == "$last_alerts" ]] || log_write WARN "surveillance : alertes ${alerts}"
+            is_true "$AUTO_STOP_ON_ALERT" && printf '%s\n' "$alerts" > "$MONITOR_DIR/stop"
         fi
+        last_alerts="$alerts"
         sleep "$MONITOR_INTERVAL_SEC" & wait $! || true
     done
 }
@@ -107,10 +110,11 @@ monitor_stop_reason() {
     if [[ -n "$MONITOR_DIR" ]]; then cat "$MONITOR_DIR/stop" 2>/dev/null || true; fi
 }
 
-# Ligne compacte affichée avant chaque fichier
+# Ligne compacte avant chaque fichier : à partir de -v (et au journal) ; une
+# alerte, elle, est un avertissement visible dès le niveau par défaut.
 monitor_status_line() {
     [[ -n "$MONITOR_DIR" && -f "$MONITOR_DIR/status" ]] || return 0
-    local k v bad=NA drift=0 dt=NA st=NA alerts=none
+    local k v bad=NA drift=0 dt=NA st=NA alerts=none line
     while IFS='=' read -r k v; do
         case "$k" in
             bad_sectors) bad="$v" ;; bad_drift) drift="$v" ;;
@@ -119,8 +123,6 @@ monitor_status_line() {
     done < "$MONITOR_DIR/status"
     is_uint "$dt" && dt="${dt}°C"
     is_uint "$st" && st="${st}°C"
-    local color="$C_GREEN"
-    [[ "$alerts" != none ]] && color="$C_RED"
-    printf '   🔒 MONITOR: bad_sectors=%s bad_drift=+%s disk_temp=%s system_temp=%s alerts=%s%s%s\n' \
-        "$bad" "$drift" "$dt" "$st" "$color" "$alerts" "$C_RESET"
+    line="surveillance : bad_sectors=${bad} bad_drift=+${drift} disk_temp=${dt} system_temp=${st} alerts=${alerts}"
+    if [[ "$alerts" == none ]]; then out_detail "$line"; else out_warn "$line"; fi
 }

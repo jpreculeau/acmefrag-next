@@ -173,7 +173,7 @@ Une clé inconnue ou une ligne mal formée donne un avertissement avec le fichie
 | `DEFAULT_TOP_LIMIT` / `DEFAULT_MIN_EXTENTS` | `10` / `2` | Mode auto |
 | `MIN_FILE_AGE_MIN` | `60` | Ignore les fichiers modifiés récemment |
 | `SCAN_EXCLUDES` | `*.tmp *.part *.parts *.crdownload` | Motifs exclus (inutile d'y exclure un dossier de liens : c'est l'inode qui fait foi, un lien devenu le seul nom restant est traité normalement) |
-| `REPORT_DIR` / `REPORT_MAX_AGE_DAYS` | `<état>/reports` / `30` | Rapports CSV et journaux (chemin absolu). `<état>` : `${XDG_STATE_HOME:-~/.local/state}/acmefrag` (celui de `SUDO_USER` sous sudo), ou `/var/log/acmefrag` (`/var/lib/acmefrag` si `/var/log` n'est pas sûr) pour root sans `SUDO_USER`. L'historique santé est dans `<état>/health/` (dérivé, non réglable) ; le verrou dans `${XDG_RUNTIME_DIR:-/run/user/UID}/acmefrag.lock` (`/run/acmefrag.lock` pour root), à défaut dans `<état>`. Dossiers créés en `0700`. L'ancien dossier `reports/` du code n'est plus utilisé (ni migré, ni supprimé : un avertissement le signale). Un ancien historique `REPORT_DIR/sante/` n'est pas repris non plus (avertissement ; le garde-fou SMART repart de zéro, déplacez les `.tsv` vers `<état>/health/` pour le garder) |
+| `REPORT_DIR` / `REPORT_MAX_AGE_DAYS` | `<état>/reports` / `30` | Rapports CSV (chemin absolu). `<état>` : `${XDG_STATE_HOME:-~/.local/state}/acmefrag` (celui de `SUDO_USER` sous sudo), ou `/var/log/acmefrag` (`/var/lib/acmefrag` si `/var/log` n'est pas sûr) pour root sans `SUDO_USER`. L'historique santé est dans `<état>/health/` (dérivé, non réglable) ; le verrou dans `${XDG_RUNTIME_DIR:-/run/user/UID}/acmefrag.lock` (`/run/acmefrag.lock` pour root), à défaut dans `<état>`. Dossiers créés en `0700`. L'ancien dossier `reports/` du code n'est plus utilisé (ni migré, ni supprimé : un avertissement le signale). Un ancien historique `REPORT_DIR/sante/` n'est pas repris non plus (avertissement ; le garde-fou SMART repart de zéro, déplacez les `.tsv` vers `<état>/health/` pour le garder) |
 | `QOS_ENABLE` / `QOS_NICE` / `QOS_IO_CLASS` | `true` / `19` / `3` (idle) | Bridage |
 | `MONITOR_ENABLE` / `MONITOR_INTERVAL_SEC` | `true` / `30` | Surveillance |
 | `SMART_BAD_SECTOR_THRESHOLD` / `..._DRIFT_THRESHOLD` | `50` / `5` | Secteurs réalloués (absolu / dérive) : surveillance, et refus de défragmenter au-delà du seuil absolu (`0` = critère désactivé) |
@@ -196,14 +196,18 @@ Octets	Extents	Taille	Chemin
 2899102105	731	2.7G	/srv/data/exemple-01.bin
 ```
 
-Une ligne par **inode** : un fichier à plusieurs noms (liens physiques, par exemple des liens créés dans un autre dossier) n'y figure qu'une fois, sous le premier nom rencontré. L'espace des fichiers fragmentés est donc compté une fois par fichier, pas par nom. Le scan journalise chaque nom ignoré (`🔗 <nom> : déjà traité via <premier nom>`) et résume (« multi-noms » : fichiers ayant plusieurs noms sur le disque, pas forcément tous dans la cible) :
+Une ligne par **inode** : un fichier à plusieurs noms (liens physiques, par exemple des liens créés dans un autre dossier) n'y figure qu'une fois, sous le premier nom rencontré. L'espace des fichiers fragmentés est donc compté une fois par fichier, pas par nom. Le scan journalise chaque nom ignoré (`<nom> : déjà traité via <premier nom>`, visible avec `-v`) et résume (« multi-noms » : fichiers ayant plusieurs noms sur le disque, pas forcément tous dans la cible) :
 
 ```
-   ✅ Scan terminé : 42 fichier(s) fragmenté(s) sur 1870 analysé(s)
-      Fichiers multi-noms : 12 (38.5G partagés) · liens ignorés : 15
+✓ Analyse : 42 fichier(s) fragmenté(s) sur 1870 analysé(s) (31s)
+Fichiers multi-noms : 12 (38.5G partagés) · liens ignorés : 15
 ```
 
-Le journal complet de chaque session est dans `<état>/reports/acmefrag_AAAA-MM-JJ.log`.
+### Console et journal
+
+Par défaut la console reste sobre : une ligne par étape (`✓`, `!` ou `✗`, avec sa durée), les avertissements, les erreurs (quoi, pourquoi, quoi faire) et une ligne de verdict qui donne le chemin du journal. `-q` ne garde que les erreurs (sur la sortie d'erreur) et le verdict ; `-v` ajoute une ligne par fichier, le classement, l'état de la surveillance et les messages des outils externes. La couleur n'apparaît que sur un terminal, jamais avec `--no-color` ni si la variable `NO_COLOR` n'est pas vide. Les erreurs vont sur la sortie d'erreur, le reste sur la sortie standard.
+
+Le journal complet est `<état>/acmefrag.log` (créé en `0600`), toujours au même niveau de détail quelle que soit la console : une ligne par message, `AAAA-MM-JJTHH:MM:SS±hh:mm NIVEAU message`, avec `NIVEAU` parmi `DEBUG`, `INFO`, `WARN`, `ERROR`. Il tourne à 1 Mio, cinq fichiers gardés (`acmefrag.log.1` à `.5`). Si le journal est inscriptible nulle part, un avertissement le dit et l'exécution continue. Les anciens journaux par jour de `REPORT_DIR` ne sont ni migrés ni supprimés.
 
 ---
 

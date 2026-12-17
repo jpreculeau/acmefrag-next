@@ -151,7 +151,7 @@ _health_compare() {
     IFS=$'\t' read -ra c <<< "$2"
     [[ -n "$1" ]] && IFS=$'\t' read -ra p <<< "$1"
     case "${c[0]}" in
-        PASSED) ok "Bilan SMART : PASSED${p[0]:+ (précédent : ${p[0]})}" ;;
+        PASSED) out_mark ok "Bilan SMART : PASSED${p[0]:+ (précédent : ${p[0]})}" ;;
         NA)     warn "Bilan SMART indisponible" ;;
         *)  if [[ "${p[0]:-}" == "${c[0]}" ]]; then
                 warn "Bilan SMART : ${c[0]} (connu, déjà signalé)"
@@ -182,7 +182,7 @@ _health_compare() {
 
 _health_unavailable() {
     warn "$1"
-    log "BILAN SANTÉ : mesure impossible : $1"
+    out_final "BILAN SANTÉ : mesure impossible : $1"
     return "$EXIT_HEALTH_UNAVAILABLE"
 }
 
@@ -192,7 +192,7 @@ _health_unavailable() {
 run_health_check() {
     local dev rec rc=0 serial state file written=true
     dev=$(disk_device "$1")
-    title "🩺 SANTÉ DU DISQUE ${dev} (SMART, lecture seule)"
+    title "Santé du disque ${dev} (SMART, lecture seule)"
     rec=$(_health_read "$dev" -n standby) || rc=$?
     case "$rc" in
         0) ;;
@@ -214,11 +214,11 @@ run_health_check() {
     if (( ${#HEALTH_ALERTS[@]} > 0 )); then
         $written || warn "Historique non écrit : $file"
         local msg; printf -v msg '%s ; ' "${HEALTH_ALERTS[@]}"
-        log "BILAN SANTÉ : ${msg% ; }"
+        out_final "BILAN SANTÉ : ${msg% ; }"
         return "$EXIT_HEALTH_ALERT"
     fi
     $written || { _health_unavailable "historique non inscriptible : $file"; return; }
-    log "BILAN SANTÉ : aucune nouvelle dégradation (bilan ${state%%$'\t'*})"
+    out_final "BILAN SANTÉ : aucune nouvelle dégradation (bilan ${state%%$'\t'*})"
 }
 
 # Premier bilan autre que PASSED de l'historique $1, "date<TAB>bilan" (vide si
@@ -281,14 +281,14 @@ check_disk_health() {
     reason=$(_health_refusal "$ref" "${rec#*$'\t'}" "$past")
     IFS=$'\t' read -ra c <<< "${rec#*$'\t'}"
     if [[ -z "$reason" ]]; then
-        # Les valeurs, pas seulement un verdict : un ✅ doit pouvoir être vérifié d'un coup d'œil
+        # Les valeurs, pas seulement un verdict : un ✓ doit pouvoir être vérifié d'un coup d'œil
         ok "Santé SMART de $dev : bilan ${c[0]}, réalloués ${c[$(_col 5)]:-NA}, en attente ${c[$(_col 197)]:-NA}, erreurs ATA ${c[$(_col ata)]:-NA} (sous les seuils)"
     elif is_true "$DRY_RUN"; then
         warn "Disque en mauvaise santé ($reason) : simulation seulement, poursuite"
     elif is_true "$FORCE_HEALTH"; then
         warn "Disque en mauvaise santé ($reason) : forcé par --force-health"
     else
-        err "Défragmentation refusée : $reason. Sauvegardez ce disque plutôt que d'y écrire massivement (--force-health pour passer outre)."
+        err "Défragmentation refusée : $reason" "Sauvegardez ce disque plutôt que d'y écrire massivement (--force-health pour passer outre)." "disque en mauvaise santé"
         return 1
     fi
     return 0

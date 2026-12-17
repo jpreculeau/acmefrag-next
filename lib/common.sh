@@ -32,21 +32,18 @@ readonly MIB=1048576
 # Fichiers temporaires supprimés à la sortie (cleanup), même après une interruption
 TMP_FILES=()
 
-# --- Couleurs (désactivées hors terminal ou si NO_COLOR est défini) ----------
-if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
-    C_RED=$'\e[31m' C_GREEN=$'\e[32m' C_YELLOW=$'\e[33m' C_BLUE=$'\e[34m' C_RESET=$'\e[0m'
-else
-    C_RED='' C_GREEN='' C_YELLOW='' C_BLUE='' C_RESET=''
-fi
+# --- Console et journal ------------------------------------------------------
+# Tout l'affichage et le journal vivent dans lib/output.sh (voir son en-tête) ;
+# ces fonctions courtes en gardent les noms historiques.
+# shellcheck source=lib/output.sh
+source "${BASH_SOURCE[0]%/*}/output.sh"
 
-readonly RULE='=============================================================================='
-
-log()   { printf '%s\n' "$*"; }
-ok()    { printf '   %s✅ %s%s\n' "$C_GREEN" "$*" "$C_RESET"; }
-warn()  { printf '   %s⚠️  %s%s\n' "$C_YELLOW" "$*" "$C_RESET"; }
-err()   { printf '   %s❌ %s%s\n' "$C_RED" "$*" "$C_RESET" >&2; }
-die()   { local code="$1"; shift; err "$*"; exit "$code"; }
-title() { printf '\n%s\n---   %s\n%s\n' "$RULE" "$*" "$RULE"; }
+log()   { out_info "$*"; }                            # information (niveau par défaut)
+ok()    { out_ok "$*"; }                              # réussite (à partir de -v)
+warn()  { out_warn "$*"; }                            # avertissement
+err()   { out_error "$@"; }                           # erreur : quoi [, quoi faire [, pourquoi]]
+die()   { local code="$1"; shift; out_error "$@"; exit "$code"; }
+title() { out_title "$*"; }                           # titre de section (à partir de -v)
 
 # Outils sans lesquels rien ne marche (ceux du FS, xfs_fsr ou e4defrag, se contrôlent
 # plus tard, une fois la cible connue : check_required_tools). Code 3 s'il en manque.
