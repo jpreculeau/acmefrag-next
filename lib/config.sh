@@ -158,22 +158,22 @@ _config_assign() {  # key value origin where
     fi
     if _config_in_list "$key" "${CONFIG_LIST_KEYS[@]}"; then
         # EN: a 4.x bash array copied as is ("(...)" or quoted items) would become patterns
-        #     that match nothing, silently: refused, with the 5.0 format. An apostrophe inside
-        #     an item (/srv/data/l'atelier) is a plain character and stays valid: only a value
-        #     that starts with "(" or ends with ")", or an item that starts or ends with a
-        #     quote (a wrapped item, or what is left of one), is refused.
+        #     that match nothing, silently: refused, with the 5.0 format. Only a value that
+        #     starts with "(" or an item that starts with a quote is refused (a wrapped item,
+        #     or what is left of one once the outer pair is removed). A quote or a ")" at the
+        #     end of an item (/srv/data/Chris', /srv/Films(VO), *(1)) is a plain character.
         # FR: un tableau bash de 4.x recopié tel quel (« (...) » ou éléments entre
         #     guillemets) deviendrait des motifs qui ne correspondent à rien, sans bruit :
-        #     refusé, avec le format de la 5.0. Une apostrophe au milieu d'un élément
-        #     (/srv/data/l'atelier) est un caractère ordinaire et reste valide : seuls sont
-        #     refusés une valeur qui commence par « ( » ou finit par « ) », et un élément qui
-        #     commence ou finit par un guillemet (élément entouré, ou ce qu'il en reste).
+        #     refusé, avec le format de la 5.0. Seuls sont refusés une valeur qui commence
+        #     par « ( » et un élément qui commence par un guillemet (élément entouré, ou ce
+        #     qu'il en reste une fois la paire extérieure retirée). Un guillemet ou « ) » en
+        #     fin d'élément (/srv/data/Chris', /srv/Films(VO), *(1)) est un caractère ordinaire.
         local -a _items=()
         local _it _bad=false
         read -ra _items <<< "$value"
-        [[ "$value" == '('* || "$value" == *')' ]] && _bad=true
+        [[ "$value" == '('* ]] && _bad=true
         for _it in "${_items[@]}"; do
-            case "$_it" in \'*|*\'|\"*|*\") _bad=true ;; esac
+            case "$_it" in \'*|\"*) _bad=true ;; esac
         done
         if $_bad; then
             w=$(_config_where_text "$where")
@@ -238,11 +238,21 @@ _config_read_file() {  # file origin
         #     assignment to a false value, is refused (not "unknown key", not "bad line").
         # FR: DRY_RUN était un réglage 4.x : toute ligne qui le mentionne, hors affectation
         #     simple à une valeur fausse, est refusée (ni « clé inconnue », ni « ligne mal formée »).
-        rc=0; _config_dry_run_line "$line" || rc=$?
-        if (( rc == 2 )) || { (( rc == 1 )) && ! _config_dry_run_false "$CFG_DRY_VALUE"; }; then
-            die "$EXIT_USAGE" "$(t err_cfg_dry_run_key "$file:$lineno")"
-        fi
+        # EN: Exception: a known 5.0 key is never sourced, so the word inside its value is plain
+        #     text; only a DRY_RUN= assignment elsewhere on the line is refused.
+        # FR: Exception : une clé 5.0 connue n'est jamais sourcée : le mot dans sa valeur est du texte,
+        #     seule une affectation « DRY_RUN= » ailleurs sur la ligne est refusée.
         rc=0; kv_parse_line "$line" || rc=$?
+        if (( rc == 0 )) && _config_is_key "$KV_KEY" && [[ "$KV_KEY" != DRY_RUN ]]; then
+            if [[ "$line" =~ (^|[^A-Za-z0-9_])DRY_RUN[[:space:]]*= ]]; then
+                die "$EXIT_USAGE" "$(t err_cfg_dry_run_key "$file:$lineno")"
+            fi
+        else
+            local drc=0; _config_dry_run_line "$line" || drc=$?
+            if (( drc == 2 )) || { (( drc == 1 )) && ! _config_dry_run_false "$CFG_DRY_VALUE"; }; then
+                die "$EXIT_USAGE" "$(t err_cfg_dry_run_key "$file:$lineno")"
+            fi
+        fi
         case "$rc" in
             1) continue ;;
             2) _config_warn "$(t warn_cfg_bad_line "$fname" "$lineno")"; continue ;;

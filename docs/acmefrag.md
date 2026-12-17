@@ -365,10 +365,10 @@ QOS_ENABLE=no
 
 The files are **never sourced**: no `$(...)`, no variables, no quoting rules
 beyond one pair of matching quotes around a value. A list is written on one
-line, separated by spaces (no space inside an item; a value that starts with `(` or ends with `)`,
-or an item that starts or ends with a quote, is a 4.x bash array and is refused with exit code 2:
-write `SCAN_EXCLUDES=*.tmp *.part` instead of `SCAN_EXCLUDES=('*.tmp' '*.part')`; an apostrophe
-inside an item, as in `/srv/data/l'atelier`, is an ordinary character). An unknown key or a
+line, separated by spaces (no space inside an item; a value that starts with `(`,
+or an item that starts with a quote, is a 4.x bash array and is refused with exit code 2:
+write `SCAN_EXCLUDES=*.tmp *.part` instead of `SCAN_EXCLUDES=('*.tmp' '*.part')`; a quote or
+`)` inside or at the end of an item, as in `/srv/data/l'atelier` or `/srv/Films(VO)`, is an ordinary character). An unknown key or a
 malformed line gives a warning with the file and line number; for a duplicate,
 the last occurrence wins. `#` starts a comment only at the start of a line:
 after a value, it is part of the value. Booleans: `true|false|yes|no|1|0`. As

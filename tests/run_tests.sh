@@ -266,7 +266,7 @@ for form in "SCAN_EXCLUDES=('*.tmp' '*.part')" 'SCAN_EXCLUDES=(*.tmp *.part)' "S
 done
 ACMEFRAG_SCAN_EXCLUDES="('*.tmp')" "$ROOT/AcmeFrag.sh" --print-config >/dev/null 2>"$CF/lg.err"; lg_rc=$?
 check "liste en tableau bash dans ACMEFRAG_SCAN_EXCLUDES : refus code 2" eq "$lg_rc" 2
-for form in 'SCAN_EXCLUDES=*.tmp *.part)' 'SCAN_EXCLUDES=(*.tmp' "SCAN_EXCLUDES=*.tmp '*.part'" 'LINK_DIRS=/x "/y"'; do
+for form in 'SCAN_EXCLUDES=(*.tmp' "SCAN_EXCLUDES=*.tmp '*.part'" 'LINK_DIRS=/x "/y"'; do
     printf '%s\n' "$form" > "$CF/arr.conf"
     "$ROOT/AcmeFrag.sh" --print-config --config "$CF/arr.conf" >/dev/null 2>&1; lg_rc=$?
     check "liste [$form] : refus code 2" eq "$lg_rc" 2
@@ -275,6 +275,21 @@ echo "apostrophe dans un chemin (l'atelier) : acceptée"
 printf "LINK_DIRS=/srv/data/l'atelier /srv/data/b\nSCAN_EXCLUDES=*l'a*\n" > "$CF/arr.conf"
 lg_out=$("$ROOT/AcmeFrag.sh" --print-config --config "$CF/arr.conf" 2>"$CF/lg.err"); lg_rc=$?
 check "apostrophe au milieu d'un élément : acceptée" eq "$lg_rc/$(grep -c "^LINK_DIRS=/srv/data/l'atelier /srv/data/b  # --config" <<< "$lg_out")/$(grep -c "^SCAN_EXCLUDES=\*l'a\*  # --config" <<< "$lg_out")" "0/1/1"
+echo "noms légitimes qui finissent par une apostrophe ou une parenthèse : acceptés"
+printf "LINK_DIRS=/srv/data/Chris' /srv/Films(VO)\nSCAN_EXCLUDES=*.tmp *(1)\n" > "$CF/arr.conf"
+lg_out=$("$ROOT/AcmeFrag.sh" --print-config --config "$CF/arr.conf" 2>"$CF/lg.err"); lg_rc=$?
+check "éléments finissant par ' ou ) : acceptés" eq "$lg_rc/$(grep -c "^LINK_DIRS=/srv/data/Chris' /srv/Films(VO)  # --config" <<< "$lg_out")/$(grep -c '^SCAN_EXCLUDES=\*.tmp \*(1)  # --config' <<< "$lg_out")" "0/1/1"
+echo "mot DRY_RUN dans la valeur d'une clé 5.0 : accepté ; affectation en plus sur la ligne : refusée"
+for form in 'LINK_DIRS=/srv/DRY_RUN' 'REPORT_DIR=/x/DRY_RUN-tests' 'SCAN_EXCLUDES=*.tmp *.DRY_RUN'; do
+    printf '%s\n' "$form" > "$CF/new-dry.conf"
+    "$ROOT/AcmeFrag.sh" --print-config --config "$CF/new-dry.conf" >/dev/null 2>&1; lg_rc=$?
+    check "fichier 5.0 [$form] : pas de refus" eq "$lg_rc" 0
+done
+for form in 'REPORT_DIR=/x; DRY_RUN=true' 'LINK_DIRS=/srv DRY_RUN=true'; do
+    printf 'A=1\n%s\n' "$form" > "$CF/new-dry.conf"
+    "$ROOT/AcmeFrag.sh" --print-config --config "$CF/new-dry.conf" >"$CF/lg.out" 2>"$CF/lg.err"; lg_rc=$?
+    check "fichier 5.0 [$form] : refus code 2, fichier:ligne, rien lancé" eq "$lg_rc/$(grep -c 'new-dry.conf:2.*--dry-run' "$CF/lg.err")/$(wc -c < "$CF/lg.out")" "2/1/0"
+done
 echo "ACMEFRAG_DRY_RUN, ACMEFRAG_FORCE_SSD, ACMEFRAG_FORCE_HEALTH : jamais lues, jamais en silence"
 for dv in true yes 1 maybe; do
     ACMEFRAG_DRY_RUN=$dv "$ROOT/AcmeFrag.sh" --print-config >"$CF/dr.out" 2>"$CF/dr.err"; dr_rc=$?

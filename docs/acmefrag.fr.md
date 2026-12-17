@@ -378,10 +378,10 @@ QOS_ENABLE=no
 Les fichiers ne sont **jamais sourcés** : pas de `$(…)`, pas de variables, pas
 d'autre règle de guillemets qu'une paire de guillemets identiques autour d'une
 valeur. Une liste s'écrit sur une ligne, séparée par des espaces (pas d'espace dans
-un élément ; une valeur qui commence par `(` ou finit par `)`, ou un élément qui commence ou
-finit par un guillemet, est un tableau bash de 4.x et est refusé avec le code 2 : écrivez
-`SCAN_EXCLUDES=*.tmp *.part` au lieu de `SCAN_EXCLUDES=('*.tmp' '*.part')` ; une apostrophe au
-milieu d'un élément, comme dans `/srv/data/l'atelier`, est un caractère ordinaire). Une clé inconnue ou une ligne mal formée donne un avertissement avec le
+un élément ; une valeur qui commence par `(`, ou un élément qui commence par un
+guillemet, est un tableau bash de 4.x et est refusé avec le code 2 : écrivez
+`SCAN_EXCLUDES=*.tmp *.part` au lieu de `SCAN_EXCLUDES=('*.tmp' '*.part')` ; un guillemet ou `)` au
+milieu ou en fin d'élément, comme dans `/srv/data/l'atelier` ou `/srv/Films(VO)`, est un caractère ordinaire). Une clé inconnue ou une ligne mal formée donne un avertissement avec le
 fichier et le numéro de ligne ; en cas de doublon, la dernière occurrence l'emporte.
 `#` n'introduit un commentaire qu'en début de ligne : après une valeur, il en fait
 partie. Booléens : `true|false|yes|no|1|0`. En root (sous `sudo`), le fichier

@@ -28,8 +28,8 @@ First release of this repository. See the [README](README.md) and the
   warning is also shown, once, when `sudo` is needed. Booleans
   accept `true|false|yes|no|1|0`. A list is one line, space-separated, with no
   glob expansion (so no spaces inside an item); a 4.x bash array
-  (`SCAN_EXCLUDES=('*.tmp' '*.part')`: a value starting with `(` or ending with `)`, or an item
-  starting or ending with a quote; an apostrophe inside an item is fine) is refused with exit code 2
+  (`SCAN_EXCLUDES=('*.tmp' '*.part')`: a value starting with `(`, or an item
+  starting with a quote; a quote or `)` inside or at the end of an item is fine) is refused with exit code 2
   and the expected format.
 - **Logs, reports, health history and the lock have moved out of the code
   directory.** State directory `<state>`: `${XDG_STATE_HOME:-~/.local/state}/acmefrag`
