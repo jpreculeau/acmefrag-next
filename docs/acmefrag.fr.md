@@ -32,7 +32,7 @@ prioritaires.
 
 Cas typiques :
 
-- fichiers écrits par morceaux, donc très fragmentés ;
+- fichiers agrandis par de nombreux petits ajouts, donc très fragmentés ;
 - liens physiques : un fichier à plusieurs noms n'est mesuré et défragmenté
   qu'une fois ;
 - lectures séquentielles lentes dues à la fragmentation ;
@@ -122,8 +122,37 @@ l'autre n'est sûr : code 8, le message nomme le dossier et la raison. Le verrou
 est `/run/acmefrag.lock`. Lancé par `sudo`, il utilise le dossier d'état de
 l'utilisateur sudo seulement si root peut y écrire sans risque (l'installation
 appartient à l'utilisateur sudo, qui est alors de confiance) ; sinon il se replie
-sur le dossier système ci-dessus avec un avertissement. Ces dossiers (et
+sur le dossier système ci-dessus. C'est le cas normal d'une installation qui
+appartient à root, lancée par `sudo` : pas d'avertissement, une ligne `INFO` au
+journal en donne la raison, et la dernière ligne du passage indique le chemin du
+journal. Ces dossiers (et
 `REPORT_DIR`) doivent appartenir à root ou à un compte de confiance.
+
+**Sudoers.** `sudo` est lancé sur le chemin *résolu* du script (liens
+symboliques suivis) : une règle `NOPASSWD` écrite pour le lien
+`/usr/local/bin/acmefrag` ne s'applique donc pas. Écrivez-la pour le vrai
+fichier :
+
+```
+# /etc/sudoers.d/acmefrag (à modifier avec visudo)
+votreutilisateur ALL=(root) NOPASSWD: /usr/local/lib/acmefrag/AcmeFrag.sh
+```
+
+**ACL.** Le contrôle de confiance regarde le propriétaire, le groupe et les bits de
+mode. Les ACL POSIX (`getfacl`) ne sont pas évaluées : un fichier de root qui porte
+une ACL étendue donnant l'écriture à un autre compte passe le contrôle. Seul le
+propriétaire peut poser une telle ACL, ce n'est donc pas une élévation, mais
+n'ajoutez aucune entrée d'ACL aux fichiers d'AcmeFrag ni à leurs dossiers
+(`getfacl -R /usr/local/lib/acmefrag` les montre).
+
+**Chemin de recherche.** AcmeFrag pose son propre `PATH` avant de chercher le
+moindre outil. En root, c'est la liste fixe
+`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` (celui de l'appelant
+est ignoré : un `PATH` trafiqué ne désigne jamais un outil lancé en root) ; sinon le
+`PATH` de l'appelant est gardé et `/usr/local/sbin`, `/usr/sbin` et `/sbin` sont
+ajoutés à la fin s'ils manquent. `filefrag`, `xfs_fsr`, `e4defrag`, `smartctl`,
+`xfs_db` et `e2freefrag` y sont sous Debian, alors que le `PATH` d'un crontab de
+root se limite à `/usr/bin:/bin`.
 
 Limite connue : un compte qui peut écrire dans la cible (un autre processus) peut
 encore remplacer un fichier par un lien symbolique dans l'instant qui sépare le
@@ -176,6 +205,11 @@ Sans cible, `DEFAULT_TARGET` est utilisé.
 | `-q, --quiet` / `-v, --verbose` | Sortie réduite / détaillée (`-v` est cumulable ; les deux ensemble : code 2) |
 | `--no-color` / `--lang fr\|en` / `--format text\|json` | Sans couleur / langue des messages / format de la sortie |
 | `-h, --help` (`--aide`) / `-V, --version` | Aide d'un écran / version |
+
+Le relancement sous `nice` / `ionice` ajoute un argument interne `--qos-applied`
+(une variable d'environnement serait héritée par un cron ou un script et ferait
+sauter le bridage) : ne le passez pas vous-même. Avec `-v`, le bandeau indique le
+`nice` et la classe d'E/S réellement en vigueur, ou « non appliquée ».
 
 Les anciens noms français (`--seuil`, `--sante`, `--force-sante`, `--aide`) restent
 acceptés. Un argument inconnu, une valeur manquante ou invalide sort avec le code
@@ -291,6 +325,9 @@ sudo crontab -e
 0 8 * * * /usr/local/bin/acmefrag /srv/data --health
 ```
 
+Aucune ligne `PATH=` n'est nécessaire : AcmeFrag pose son propre chemin de recherche
+(voir [Sécurité](#sécurité)).
+
 ## Configuration
 
 Les défauts sont la table de [`config.sh`](../config.sh) : **ne le modifiez pas**.
@@ -329,7 +366,11 @@ avertissement (le contrôle reste bloquant, code 8, pour `/etc` et pour `--confi
 `/etc/acmefrag/acmefrag.conf` < fichier utilisateur < variables d'environnement
 `ACMEFRAG_<CLE>` (ex. `ACMEFRAG_DEFAULT_TARGET`) < options. `--config FICHIER`
 remplace les deux fichiers. `acmefrag --print-config` affiche chaque réglage et son
-origine (`default`, `/etc`, `user`, `env`, `cli`, `--config`). `sudo` efface en
+origine (`default`, `/etc`, `user`, `env`, `cli`, `--config`) **tels que les voit le
+compte courant** : en root, le fichier utilisateur peut être ignoré (non fiable) et
+`/etc/acmefrag/acmefrag.conf` (mode `0600`) n'est lisible que par root. Lancez
+`sudo acmefrag --print-config` pour voir ce que root appliquera ; hors root, une note
+sur la sortie d'erreur le rappelle. `sudo` efface en
 général les variables d'environnement. L'ancien `local.conf` voisin du script n'est
 plus lu (un avertissement indique le nouveau chemin). Pour les tests uniquement :
 `ACMEFRAG_SYSTEM_CONF` et `ACMEFRAG_USER_CONF` remplacent les deux chemins,
@@ -393,10 +434,12 @@ repart de zéro : déplacez les `.tsv` vers `<état>/health/` pour le garder).
 Par défaut la console reste sobre : une ligne par étape (`✓`, `!` ou `✗`, avec sa
 durée), les avertissements, les erreurs (quoi, pourquoi, quoi faire) et une ligne de
 verdict qui donne le chemin du journal. `-q` ne garde que les erreurs (sur la sortie
-d'erreur) et le verdict ; `-v` ajoute une ligne par fichier, le classement, l'état
+d'erreur), les alertes de sécurité (alertes de santé, fichier de configuration
+ignoré car non fiable) et le verdict ; la ligne `BILAN SANTÉ` de `--health` est
+écrite à toute verbosité, telle quelle ; `-v` ajoute une ligne par fichier, le classement, l'état
 de la surveillance et les messages des outils externes. La couleur n'apparaît que
 sur un terminal, jamais avec `--no-color` ni si la variable `NO_COLOR` n'est pas
-vide ; sans terminal, ni bandeaux ni émoji décoratif. Les erreurs vont sur la sortie
+vide ; sans terminal, ni couleur ni émoji décoratif (la ligne de bandeau reste). Les erreurs vont sur la sortie
 d'erreur, le reste sur la sortie standard.
 
 ### Journal
@@ -501,6 +544,14 @@ sudo make it       # tests d'intégration (images loop, aucun disque réel touch
 - **Un fichier manque au classement alors qu'il est fragmenté** : il a peut-être un
   autre nom (lien physique) déjà mesuré — cherchez `déjà traité via` dans le journal
   (le texte du journal suit la langue).
+- **« Le parcours a rencontré des erreurs (find a rendu le code N) »** : un fichier a
+  disparu ou un dossier était illisible pendant le parcours d'un disque actif. Le
+  passage continue avec la liste obtenue ; relancez plus tard s'il manque un fichier
+  attendu.
+- **`kill <pid>` semble ignoré pendant le scan** : le signal n'est traité qu'à la fin
+  du tube du scan (`find`, `filefrag`, `sort`), ce qui peut durer des minutes sur un
+  gros disque. Ctrl+C et `systemctl stop` (qui signale tout le groupe de contrôle)
+  agissent tout de suite.
 - **Code 13 avec `--health`** : réveillez ou montez le disque, installez
   `smartmontools`, ou vérifiez le câblage ; avec un appareil muet, le passage se
   termine après `TIMEOUT_SMART` secondes.

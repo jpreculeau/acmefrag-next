@@ -31,7 +31,7 @@ health of the disk and steps aside for higher-priority work.
 
 Typical cases:
 
-- files written in pieces, hence very fragmented;
+- files grown by many small appends, hence very fragmented;
 - hard links: a file with several names is measured and defragmented once;
 - slow sequential reads caused by fragmentation;
 - nearly full disks: more regular access, fewer head movements.
@@ -43,7 +43,7 @@ Features:
   measured, counted and defragmented once, under the first name met; the other
   names are logged and counted.
 - **Smart filter**: files whose average extent exceeds `INTEL_THRESHOLD_MO`
-  (4096 MB by default, already smooth) are ignored.
+  (4096 MB by default, already contiguous enough) are ignored.
 - **Safety checks**: refusal of the root filesystem (absent or unmounted disk,
   bind mounts included), of SSDs and disks of unknown type, of read-only mounts;
   lock against a second instance; as root, refusal of code and directories that
@@ -116,8 +116,34 @@ with code 8 and names the directory and the reason. The lock is
 `/run/acmefrag.lock`. Run with `sudo`, it uses the state directory of the sudo
 user only if root can write there safely (the installation belongs to the sudo
 user, who is then trusted); otherwise it falls back to the system directory
-above with a warning. These directories (and `REPORT_DIR`) must belong to root
+above. That is the normal case of a root-owned installation run with `sudo`, so
+it is not a warning: one `INFO` line in the log records the reason, and the last
+line of the run gives the log path. These directories (and `REPORT_DIR`) must belong to root
 or to a trusted account.
+
+**Sudoers.** `sudo` is started on the *resolved* path of the script (symbolic
+links followed), so a `NOPASSWD` rule written for the link
+`/usr/local/bin/acmefrag` does not match. Write it for the real file:
+
+```
+# /etc/sudoers.d/acmefrag (edit with visudo)
+youruser ALL=(root) NOPASSWD: /usr/local/lib/acmefrag/AcmeFrag.sh
+```
+
+**ACLs.** The trust check looks at the owner, the group and the mode bits.
+POSIX ACLs (`getfacl`) are not evaluated: a file owned by root that carries an
+extended ACL giving write access to another account passes the check. Only the
+owner can set such an ACL, so this is not an escalation, but do not add ACL
+entries to AcmeFrag files or their directories (`getfacl -R /usr/local/lib/acmefrag`
+shows them).
+
+**Search path.** AcmeFrag sets its own `PATH` before looking for any tool. As
+root it is the fixed list `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`
+(the caller's is ignored, so a doctored `PATH` never designates a tool run as
+root); otherwise the caller's `PATH` is kept and `/usr/local/sbin`, `/usr/sbin`
+and `/sbin` are added at the end when missing. `filefrag`, `xfs_fsr`, `e4defrag`,
+`smartctl`, `xfs_db` and `e2freefrag` live there on Debian, and the `PATH` of a
+root crontab is only `/usr/bin:/bin`.
 
 Known limit: an account that can write into the target (another process) can
 still replace a file by a symbolic link in the instant between the last check
@@ -170,6 +196,11 @@ The target may be the mount point or any directory inside it. Without a target,
 | `-q, --quiet` / `-v, --verbose` | Reduced / detailed output (`-v` is repeatable; both together: exit 2) |
 | `--no-color` / `--lang fr\|en` / `--format text\|json` | No colour / message language / output format |
 | `-h, --help` (`--aide`) / `-V, --version` | One-screen help / version |
+
+The relaunch under `nice` / `ionice` adds an internal `--qos-applied` argument
+(an environment variable would be inherited by a cron or a script and would skip
+the throttling): do not pass it yourself. With `-v`, the banner reports the
+`nice` value and I/O class really in force, or "not applied".
 
 The former French names (`--seuil`, `--sante`, `--force-sante`, `--aide`) are
 still accepted. An unknown argument, or a missing or invalid value, exits with
@@ -283,6 +314,9 @@ sudo crontab -e
 0 8 * * * /usr/local/bin/acmefrag /srv/data --health
 ```
 
+No `PATH=` line is needed: AcmeFrag sets its own search path (see
+[Security](#security)).
+
 ## Configuration
 
 The defaults are the table in [`config.sh`](../config.sh): **do not edit it**.
@@ -321,7 +355,10 @@ skipped with a warning (the check stays blocking, code 8, for `/etc` and for
 < user file < `ACMEFRAG_<KEY>` environment variables (for example
 `ACMEFRAG_DEFAULT_TARGET`) < options. `--config FILE` replaces both files.
 `acmefrag --print-config` shows each setting and its origin (`default`, `/etc`,
-`user`, `env`, `cli`, `--config`). `sudo` usually clears environment variables.
+`user`, `env`, `cli`, `--config`) **as seen by the current account**: as root, the
+user file may be skipped (not trusted) and `/etc/acmefrag/acmefrag.conf` (mode
+`0600`) is only readable by root. Run `sudo acmefrag --print-config` to see what
+root will apply; without root, a note on standard error reminds you of it. `sudo` usually clears environment variables.
 The `local.conf` that used to sit next to the script is no longer read (a warning
 gives the new path). For tests only: `ACMEFRAG_SYSTEM_CONF` and
 `ACMEFRAG_USER_CONF` replace the two paths, `ACMEFRAG_STATE_DIR` replaces the
@@ -384,11 +421,13 @@ says so; the SMART guard starts from scratch: move the `.tsv` files to
 
 By default the console stays quiet: one line per step (`✓`, `!` or `✗`, with its
 duration), warnings, errors (what, why, what to do) and a verdict line that gives
-the log path. `-q` keeps only errors (on standard error) and the verdict; `-v`
+the log path. `-q` keeps only errors (on standard error), safety alerts (health alerts, a
+configuration file ignored because it is not trusted) and the verdict; the
+`BILAN SANTÉ` line of `--health` is printed at every verbosity, unchanged; `-v`
 adds one line per file, the ranking, the monitor status and the messages of the
 external tools. Colour appears only on a terminal, never with `--no-color` or a
-non-empty `NO_COLOR`; without a terminal there are no banners and no decorative
-emoji. Errors go to standard error, the rest to standard output.
+non-empty `NO_COLOR`; without a terminal there is no colour and no decorative emoji (the
+banner line stays). Errors go to standard error, the rest to standard output.
 
 ### Log
 
@@ -490,6 +529,13 @@ sudo make it       # integration tests (loop images, no real disk touched; IT_TM
 - **A fragmented file is missing from the ranking**: it may have another name
   (hard link) already measured; look for `already handled via` in the log (the
   log text follows the language).
+- **"The scan met errors (find exit code N)"**: a file disappeared or a
+  directory could not be read during the walk of an active disk. The pass goes
+  on with the list obtained; run again later if a file you expected is missing.
+- **`kill <pid>` seems ignored during the scan**: the signal is handled once the
+  scan pipeline (`find`, `filefrag`, `sort`) ends, which can take minutes on a
+  big disk. Ctrl+C and `systemctl stop` (which signals the whole control group)
+  act at once.
 - **Exit code 13 with `--health`**: wake or mount the disk, install
   `smartmontools`, or check the cabling; with a silent device the run ends after
   `TIMEOUT_SMART` seconds.

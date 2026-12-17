@@ -20,8 +20,8 @@ First release of this repository. See the [README](README.md) and the
 - **Logs, reports, health history and the lock have moved out of the code
   directory.** State directory `<state>`: `${XDG_STATE_HOME:-~/.local/state}/acmefrag`
   (under sudo, `~/.local/state/acmefrag` of the home directory of `SUDO_USER`,
-  only if root can write there safely; otherwise a warning and a fallback to the
-  system directory), or `/var/log/acmefrag` for root without `SUDO_USER` (cron;
+  only if root can write there safely; otherwise a fallback to the system
+  directory, recorded as an `INFO` line in the log), or `/var/log/acmefrag` for root without `SUDO_USER` (cron;
   `/var/lib/acmefrag` if `/var/log` is not safe, exit code 8 naming the directory
   and the reason if neither is). Reports go to `<state>/reports` by default
   (`REPORT_DIR`), the health history to `<state>/health/` (it was
@@ -35,9 +35,9 @@ First release of this repository. See the [README](README.md) and the
   SMART guard starts from scratch; move the `.tsv` files to keep it).
 - **Exit codes renumbered.** Common codes: `0` OK, `1` error, `2` usage, `3`
   missing dependency, `4` lock, `5` partial success, `8` unsafe installation,
-  `130`, `143`. Tool-specific codes moved: security refusal `3` becomes `10`
-  (the old `3`), stop by the monitor `5` becomes `11`, health alert `6` becomes
-  `12`, health unavailable `7` becomes `13`. Update any script that tests `3`,
+  `130`, `143`. Tool-specific codes moved: security refusal becomes `10`, stop by
+  the monitor `5` becomes `11`, health alert `6` becomes `12`, health unavailable
+  `7` becomes `13`. Update any script that tests `3`,
   `5`, `6` or `7`. See [docs/exit-codes.md](docs/exit-codes.md).
 - **Options are in English; `-n` now means `--dry-run`.** Canonical names:
   `--threshold`, `--health`, `--force-health`. The French names stay as aliases
@@ -58,9 +58,6 @@ First release of this repository. See the [README](README.md) and the
   `multi_name_files`, and the `BILAN SANTÉ` line by `health`, `exit` and
   `attributes`. The text lines are unchanged for now, but only the JSON keys are
   a stable interface. See [docs/json.md](docs/json.md).
-- **Default exclusions changed.** `*~` is now excluded; `SCAN_EXCLUDES` is
-  `*.tmp *.part *.parts *.crdownload *~`. Further patterns
-  belong in your own configuration file.
 
 ### Added
 
@@ -108,8 +105,8 @@ First release of this repository. See the [README](README.md) and the
 - Time limits on the external commands most likely to hang (SIGTERM at the limit,
   SIGKILL 5 s later): `smartctl` (`TIMEOUT_SMART=20`), `xfs_db`
   (`TIMEOUT_XFS_DB=60`), `e2freefrag` (`TIMEOUT_E2FREEFRAG=60`), `findmnt` and
-  `lsblk` (`TIMEOUT_FINDMNT=10`), and `getent` (fixed 10 s, for the home directory
-  of the sudo user). The four keys take integers from 1 to 3600 seconds (also
+  `lsblk` (`TIMEOUT_FINDMNT=10`), and `getent` (fixed 10 s, through a single
+  helper; each answer is looked up once per run). The four keys take integers from 1 to 3600 seconds (also
   settable as `ACMEFRAG_<KEY>`); `0` or more than 3600 is refused with exit code
   2. `xfs_fsr` and `e4defrag` stay without a limit (long by design, already
   monitored). A timeout is logged as a `WARN` naming the command and the delay,
@@ -127,7 +124,9 @@ First release of this repository. See the [README](README.md) and the
   variable, like `ACMEFRAG_STATE_DIR`, `ACMEFRAG_SYSTEM_CONF` and
   `ACMEFRAG_USER_CONF`.
 - Documentation: a short README in English and French, a reference
-  ([docs/acmefrag.md](docs/acmefrag.md), [Français](docs/acmefrag.fr.md)), exit
+  ([docs/acmefrag.md](docs/acmefrag.md), [Français](docs/acmefrag.fr.md)) with a
+  sudoers example for the resolved script path, the search path, the ACL limit of
+  the trust check and `--print-config` as root, exit
   codes and JSON schema (English and French), and
   [`acmefrag.conf.example`](acmefrag.conf.example) listing every key, commented
   out, with its default (a test keeps it in line with the defaults).
@@ -141,14 +140,16 @@ First release of this repository. See the [README](README.md) and the
 - A run where at least one file failed and at least one was processed exits with
   code 5; if every processed file failed, code 1. Nothing eligible still exits
   with code 0.
-- `-q` keeps errors (standard error) and the verdict; `-v` adds per-file lines,
+- `-q` keeps errors (standard error), safety alerts (health alerts included) and
+  the verdict; the `BILAN SANTÉ` line of `--health` is unchanged at every
+  verbosity; `-v` adds per-file lines,
   the ranking, the monitor status and the messages of `xfs_fsr` and `e4defrag`
   (these and the `filefrag` messages are always in the log, at `DEBUG` or `ERROR`
   on failure; `-v` shows only a count for `filefrag`). Without `-v`, at most five
   per-file failures are printed; the rest are counted and logged.
 - Colour is used only on a terminal, never with `--no-color` or a non-empty
-  `NO_COLOR`. Without a terminal there are no banners and no decorative emoji; the
-  marks `✓ ! ✗` stay. Errors go to standard error, everything else to standard
+  `NO_COLOR`. Without a terminal there is no colour and no decorative emoji; the
+  marks `✓ ! ✗` and the banner line stay. Errors go to standard error, everything else to standard
   output; with `--format json` the whole console goes to standard error.
 - `--help` is reduced to one screen and points to the documentation.
 - AcmeFrag no longer forces `LC_ALL`: the caller's locale is kept (it carries the
@@ -167,9 +168,37 @@ First release of this repository. See the [README](README.md) and the
   to standard error, the run continues and the verdict says the log is
   unavailable.
 - `clean_old_reports` only removes old CSV reports.
+- `*~` is excluded by default: `SCAN_EXCLUDES` is `*.tmp *.part *.parts
+  *.crdownload *~`.
+- The disk serial number no longer appears in console messages at the default
+  level, nor in the `BILAN SANTÉ` line (which cron mails): history messages name
+  the history directory only. The full path, serial number included, is shown
+  with `-v` and written to the log.
+- The relaunch under `nice` / `ionice` is marked by an internal `--qos-applied`
+  argument; the `ACMEFRAG_QOS_APPLIED` environment variable is no longer read, so
+  an exported variable cannot skip the throttling. The `-v` banner reports the
+  `nice` value and I/O class actually in force (or "not applied").
+- Configuration messages follow the console rules: the `!` mark (no emoji), hidden
+  by `-q` unless they concern safety (an untrusted file that was ignored), and
+  written to the log once it is open. Falling back to the system state directory
+  (sudo with a root-owned installation, the normal case) is an `INFO` line in the
+  log, not a warning on every run.
+- `--print-config` run without root prints a note on standard error: root may skip
+  the user file and alone can read a `0600` system file, so use
+  `sudo acmefrag --print-config` to see what root applies.
+- A silent `findmnt` on the default target is a safety refusal (code 10), no
+  longer reported as "no target" (code 2).
+- `xfs_fsr` and `e4defrag` no longer inherit the descriptors of the CSV being read
+  and of the JSON summary.
+- The CI workflow runs with read-only repository permissions.
 
 ### Security
 
+- AcmeFrag sets its own `PATH` at startup: as root a fixed list (the caller's is
+  ignored), otherwise the caller's with `/usr/local/sbin`, `/usr/sbin` and `/sbin`
+  appended when missing.
+- The directory lookups behind the trust check (`getent`) run under
+  `timeout --kill-after=5 10` and are done once per run instead of at each check.
 - Run as root, the message catalogues and help files are subject to the same trust
   check as the code (exit code 8). An untrusted user configuration file is skipped
   with a warning; the system file and a `--config` file still exit with code 8.
@@ -184,3 +213,14 @@ First release of this repository. See the [README](README.md) and the
 - The monitor treats `SMART_BAD_SECTOR_THRESHOLD=0` as "criterion disabled", as the
   pre-defragmentation health guard already did: with `0`, the first readable
   reading used to raise an alert and stop the run (exit code 11).
+- Tools in `/usr/sbin` (`filefrag`, `xfs_fsr`, `e4defrag`, `smartctl`, `xfs_db`,
+  `e2freefrag`) were not found from a root crontab, whose `PATH` is
+  `/usr/bin:/bin`: the scan was empty and `--health` could not run. The same
+  lookup would have refused users whose `PATH` has no `sbin` (Debian 12 and
+  older) before `sudo`. The new `PATH` handling (see Security) fixes both, and the
+  documented cron recipe works without a `PATH=` line.
+- A file deleted while the scan walked an active disk made `find` exit with code 1,
+  which aborted the whole pass with "unexpected error" (exit 1) before anything
+  was defragmented. The walk now uses `-ignore_readdir_race` where `find`
+  supports it, and any other non-zero exit of `find` is one warning (console and
+  log) instead of an abort.
