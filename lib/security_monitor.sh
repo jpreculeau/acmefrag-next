@@ -14,11 +14,15 @@ MONITOR_PID=""
 
 # Affiche "secteurs_realloues temperature" (NA si indisponible), avec l'analyseur
 # de --sante (_health_parse) : mêmes règles, valeurs numériques seulement.
+# Renvoie 124 (en affichant « NA NA ») si smartctl ne répond pas dans TIMEOUT_SMART :
+# le relevé est sauté, jamais traité comme une alerte.
 _smart_read() {
-    local dev="$1" args="$2" rec
+    local dev="$1" args="$2" rec raw rc=0
     local -a f=()
     # shellcheck disable=SC2086
-    rec=$( { smartctl -A $args "$dev" 2>/dev/null || true; } | _health_parse)
+    raw=$(run_with_timeout "$TIMEOUT_SMART" smartctl -A $args "$dev" 2>/dev/null) || rc=$?
+    if (( rc == 124 )); then printf 'NA NA\n'; return 124; fi
+    rec=$(_health_parse <<< "$raw")
     IFS=$'\t' read -ra f <<< "$rec"          # série, puis les colonnes HEALTH_COLS
     printf '%s %s\n' "${f[$(( $(_col 5) + 1 ))]}" "${f[$(( $(_col 194) + 1 ))]}"
 }
@@ -47,13 +51,26 @@ _monitor_alerts() {
 # Boucle de surveillance (exécutée en arrière-plan)
 _monitor_loop() {
     local dev="$1" args="$2" smart="$3" parent="$4"
-    local initial_bad="NA" bad temp sys drift alerts last_alerts=""
+    local initial_bad="NA" bad temp sys drift alerts last_alerts="" reading rc timed_out=false
     # Ne pas hériter du verrou : un `sleep` orphelin le garderait après la fin du script
     if [[ -n "${LOCK_FD:-}" ]]; then exec {LOCK_FD}>&-; fi
     [[ "$smart" == true ]] && read -r initial_bad _ < <(_smart_read "$dev" "$args")
     while kill -0 "$parent" 2>/dev/null; do
         bad=NA temp=NA drift=0
-        [[ "$smart" == true ]] && read -r bad temp < <(_smart_read "$dev" "$args")
+        if [[ "$smart" == true ]]; then
+            # Un smartctl muet saute ce relevé (valeurs NA, donc ni alerte ni arrêt) et la
+            # boucle continue : un seul avertissement par série de relevés manqués.
+            rc=0; reading=$(_smart_read "$dev" "$args") || rc=$?
+            read -r bad temp <<< "$reading"
+            if (( rc == 124 )); then
+                $timed_out || out_warn "$(t warn_monitor_smart_timeout "$TIMEOUT_SMART" "$MONITOR_INTERVAL_SEC")"
+                timed_out=true
+            else
+                timed_out=false
+                # Premier relevé manqué : la référence de la dérive est le premier relevé réussi
+                [[ "$initial_bad" == NA ]] && initial_bad="$bad"
+            fi
+        fi
         sys=$(_system_temp)
         is_uint "$bad" && is_uint "$initial_bad" && drift=$((bad - initial_bad))
         alerts=$(_monitor_alerts "$bad" "$initial_bad" "$temp" "$sys")

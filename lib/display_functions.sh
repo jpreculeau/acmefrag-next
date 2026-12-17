@@ -61,23 +61,29 @@ display_eligibility_summary() {
     return 0
 }
 
-# Taille moyenne des zones libres en Mo (vide si indisponible)
+# Taille moyenne des zones libres en Mo (vide si indisponible). Un xfs_db ou un
+# e2freefrag qui dépasse son délai (TIMEOUT_XFS_DB, TIMEOUT_E2FREEFRAG) donne un
+# avertissement et le même retour 1 qu'un outil absent : l'espace libre est « indisponible ».
 _avg_free_extent_mo() {
-    local target="$1" dev bs extents blocks kb
+    local target="$1" dev bs extents blocks kb raw rc=0
     dev=$(fs_source "$target")
     case "$(fs_type "$target")" in
         xfs)
             command -v xfs_db >/dev/null 2>&1 || return 1
             bs=$(stat -f -c %S "$target")
             # Totaux entiers, pas la moyenne : au-delà de 10^6 blocs, xfs_db l'écrit « 5.37553e+06 »
-            read -r extents blocks < <(LC_ALL=C xfs_db -r -c "freesp -s" "$dev" 2>/dev/null \
+            raw=$(run_with_timeout "$TIMEOUT_XFS_DB" env LC_ALL=C xfs_db -r -c "freesp -s" "$dev" 2>/dev/null) || rc=$?
+            if (( rc == 124 )); then warn "$(t warn_free_timeout xfs_db "$TIMEOUT_XFS_DB")"; return 1; fi
+            read -r extents blocks < <(printf '%s\n' "$raw" \
                 | awk '/^total free extents/ { e = $NF } /^total free blocks/ { b = $NF } END { print e, b }')
             is_uint "$extents" && is_uint "$blocks" && is_uint "$bs" && (( extents > 0 )) || return 1
             echo $(( blocks * bs / extents / MIB )) ;;
         ext4)
             command -v e2freefrag >/dev/null 2>&1 || return 1
             # "Avg. free extent: 52432 KB"
-            kb=$(LC_ALL=C e2freefrag "$dev" 2>/dev/null | awk -F': *' '/^Avg\. free extent/ { print $2+0 }')
+            raw=$(run_with_timeout "$TIMEOUT_E2FREEFRAG" env LC_ALL=C e2freefrag "$dev" 2>/dev/null) || rc=$?
+            if (( rc == 124 )); then warn "$(t warn_free_timeout e2freefrag "$TIMEOUT_E2FREEFRAG")"; return 1; fi
+            kb=$(awk -F': *' '/^Avg\. free extent/ { print $2+0 }' <<< "$raw")
             is_uint "$kb" || return 1
             echo $(( kb / 1024 )) ;;
         *) return 1 ;;

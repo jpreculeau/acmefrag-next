@@ -39,14 +39,16 @@ _col() {
 # Type d'accès qui fait répondre le disque : "" (détection automatique) ou
 # "-d sat" (boîtier externe non reconnu). $1 = disque, puis options smartctl en plus
 # (ex: -n standby pour ne pas réveiller un disque en veille).
-# Retour : 0 (arguments sur stdout), 1 SMART indisponible, 2 disque en veille.
+# Retour : 0 (arguments sur stdout), 1 SMART indisponible, 2 disque en veille,
+# 3 smartctl n'a pas répondu dans TIMEOUT_SMART.
 smart_args() {
     local dev="$1" t out rc; shift
     command -v smartctl >/dev/null 2>&1 || return 1
     for t in "" "-d sat"; do
         rc=0
         # shellcheck disable=SC2086
-        out=$(smartctl "$@" -i $t "$dev" 2>&1) || rc=$?
+        out=$(run_with_timeout "$TIMEOUT_SMART" smartctl "$@" -i $t "$dev" 2>&1) || rc=$?
+        (( rc == 124 )) && return 3                      # muet : inutile d'essayer l'autre accès
         [[ "$out" == *" in STANDBY"* || "$out" == *" in SLEEP"* ]] && return 2
         # Bits 0-1 du code de smartctl : ligne de commande ou ouverture en échec.
         # Les autres décrivent l'état du disque (8 = bilan FAILED), pas l'accès.
@@ -86,12 +88,14 @@ _health_parse() {
 
 # Relevé SMART du disque $1 (options smartctl en plus) au format de _health_parse.
 # Lectures seules : -H bilan, -i identité, -A attributs, -l error journal d'erreurs.
-# Retour : 0, 1 (indisponible ou réponse inexploitable), 2 (veille).
+# Retour : 0, 1 (indisponible ou réponse inexploitable), 2 (veille), 3 (smartctl muet).
 _health_read() {
-    local dev="$1" args rec; shift
+    local dev="$1" args rec raw orc=0; shift
     args=$(smart_args "$dev" "$@") || return $?
     # shellcheck disable=SC2086
-    rec=$( { smartctl "$@" -H -i -A -l error $args "$dev" 2>/dev/null || true; } | _health_parse)
+    raw=$(run_with_timeout "$TIMEOUT_SMART" smartctl "$@" -H -i -A -l error $args "$dev" 2>/dev/null) || orc=$?
+    (( orc == 124 )) && return 3     # les autres codes de smartctl sont des bits d'état du disque, ignorés
+    rec=$(_health_parse <<< "$raw")
     # Ni bilan ni attribut (SMART désactivé, pont SCSI muet) : mesure impossible
     local tab=$'\t'
     [[ "${rec#*"$tab"}" =~ ^NA(${tab}NA)*$ ]] && return 1
@@ -222,12 +226,13 @@ _health_unavailable() {
 # Retour : 0, EXIT_HEALTH_ALERT ou EXIT_HEALTH_UNAVAILABLE.
 run_health_check() {
     local dev rec rc=0 serial state file written=true msg
-    dev=$(disk_device "$1")
+    dev=$(disk_device "$1") || { _health_unavailable hu_mount_timeout "$1" "$TIMEOUT_FINDMNT"; return; }
     title "$(t title_health "$dev")"
     rec=$(_health_read "$dev" -n standby) || rc=$?
     case "$rc" in
         0) ;;
         2) _health_unavailable hu_standby "$dev"; return ;;
+        3) _health_unavailable hu_smart_timeout "$dev" "$TIMEOUT_SMART"; return ;;
         *) _health_unavailable smart_unavailable "$dev"; return ;;
     esac
     serial="${rec%%$'\t'*}" state="${rec#*$'\t'}"
@@ -329,7 +334,7 @@ _health_refusal() {
 check_disk_health() {
     local dev rec reason rc=0
     local -a opts=()
-    dev=$(disk_device "$1")
+    dev=$(disk_device "$1") || { warn "$(t warn_smart_unverifiable "$1")"; return 0; }
     # Simulation : rien ne sera écrit, inutile de réveiller un disque en veille
     is_true "$DRY_RUN" && opts=(-n standby)
     rec=$(_health_read "$dev" "${opts[@]}") || rc=$?

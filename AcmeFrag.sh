@@ -8,6 +8,26 @@
 # Copyright (C) 2026 Jean-Philippe Reculeau — voir LICENSE
 ################################################################################
 
+# EN: bash >= 4.4 is required. This check is the first command of the file, before
+#     anything is sourced, and uses only syntax bash 3.2 can parse: an old bash gets
+#     one clear line (French and English, the catalogue is not loaded yet) and exit
+#     code 3 (missing dependency; the EXIT_* constants are not defined yet).
+#     ACMEFRAG_TEST_BASH_VERSION="MAJOR MINOR" is TEST-ONLY (like ACMEFRAG_STATE_DIR): it
+#     simulates a version; in production the real BASH_VERSINFO decides.
+# FR: bash >= 4.4 requis. Ce contrôle est la première commande du fichier, avant tout
+#     chargement, en syntaxe lisible par bash 3.2 : un vieux bash reçoit une ligne claire
+#     (français et anglais, le catalogue n'est pas encore chargé) et le code 3 (dépendance
+#     absente ; les constantes EXIT_* n'existent pas encore). ACMEFRAG_TEST_BASH_VERSION=
+#     "MAJEUR MINEUR" sert aux essais seulement ; en production, BASH_VERSINFO décide.
+_bv_exit=3                    # = EXIT_DEPENDENCY (lib/common.sh)
+_bv="${ACMEFRAG_TEST_BASH_VERSION:-${BASH_VERSINFO[0]:-0} ${BASH_VERSINFO[1]:-0}}"
+_bv_major="${_bv%% *}"; _bv_minor="${_bv#* }"
+if [ "$_bv_major" -lt 4 ] || { [ "$_bv_major" -eq 4 ] && [ "$_bv_minor" -lt 4 ]; }; then
+    echo "AcmeFrag: bash 4.4 ou plus récent requis (trouvé ${_bv_major}.${_bv_minor}) / bash 4.4 or newer required (found ${_bv_major}.${_bv_minor})" >&2
+    exit "$_bv_exit"
+fi
+unset _bv _bv_major _bv_minor _bv_exit
+
 set -Eeuo pipefail
 
 # Locale : on ne force plus LC_ALL (la langue des messages se lit dans --lang,

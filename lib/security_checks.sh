@@ -30,6 +30,16 @@ check_directory_exists() {
     return 1
 }
 
+# Première vérification qui interroge findmnt : s'il ne répond pas dans TIMEOUT_FINDMNT,
+# aucune décision de sécurité n'est possible : refus (fermeture par défaut, jamais « tout va bien »).
+check_mount_query() {
+    local rc=0
+    run_with_timeout "$TIMEOUT_FINDMNT" findmnt -no FSTYPE -T "$1" >/dev/null 2>&1 || rc=$?
+    (( rc != 124 )) && return 0
+    err "$(t err_probe_timeout findmnt "$TIMEOUT_FINDMNT")" "$(t todo_probe_timeout)" "$(t why_probe_timeout)"
+    return 1
+}
+
 check_filesystem_type() {
     local fs
     fs=$(fs_type "$1")
@@ -63,7 +73,13 @@ check_mounted_rw() {
 }
 
 check_ssd_warning() {
-    case "$(disk_kind "$1")" in
+    local kind rc=0
+    kind=$(disk_kind "$1") || rc=$?
+    if (( rc == 124 )); then
+        err "$(t err_probe_timeout lsblk "$TIMEOUT_FINDMNT")" "$(t todo_probe_timeout)" "$(t why_probe_timeout)"
+        return 1
+    fi
+    case "$kind" in
         hdd) ok "$(t ok_hdd)"; return 0 ;;
         ssd) warn "$(t warn_ssd)" ;;
         *)   warn "$(t warn_disk_unknown)" ;;
@@ -99,6 +115,7 @@ run_security_checks() {
     # Refus de sécurité : retour 1 (main sort en EXIT_REFUSED) ; outil du FS absent :
     # EXIT_DEPENDENCY (main le reprend tel quel)
     { check_directory_exists "$target" &&
+      check_mount_query "$target" &&
       check_filesystem_type "$target" &&
       check_not_root_fs "$target" &&
       check_mounted_rw "$target" &&
@@ -115,7 +132,7 @@ detect_available_disks() {
     while read -r devno target; do
         [[ "$devno" == "$root_dev" ]] && continue      # racine et ses bind mounts
         printf '%b\n' "$target"                        # findmnt -r échappe les espaces (\x20)
-    done < <(findmnt -rn -t xfs,ext4 -o MAJ:MIN,TARGET 2>/dev/null)
+    done < <(run_with_timeout "$TIMEOUT_FINDMNT" findmnt -rn -t xfs,ext4 -o MAJ:MIN,TARGET 2>/dev/null)
 }
 
 # Menu de sélection : affichage sur stderr, résultat (chemin) sur stdout.

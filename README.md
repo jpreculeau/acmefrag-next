@@ -34,7 +34,7 @@
 ## 🚀 Installation
 
 ```bash
-# Dépendances (Debian)
+# Dépendances (Debian) ; bash 4.4 ou plus récent requis (sinon code 3)
 sudo apt install xfsprogs e2fsprogs util-linux coreutils smartmontools
 
 # Récupérez le dépôt, puis placez-vous dans son dossier
@@ -186,8 +186,11 @@ Une clé inconnue ou une ligne mal formée donne un avertissement avec le fichie
 | `SMART_TEMP_ALERT_C` | `55` | `--health` : alerte si la température du disque dépasse ce seuil (°C) |
 | `SMART_GUARD_DAYS` | `30` | Garde-fou (1 à 3650) : période sur laquelle une hausse des secteurs réalloués bloque la défragmentation |
 | `ALLOW_SSD_DEFRAG` / `ALLOW_ROOT_FS` | `false` | Garde-fous |
+| `TIMEOUT_SMART` | `20` | Délai de `smartctl` (secondes, entier >= 1 : `0` est refusé, code 2). Dépassé : `--health` sort en code `13` (JSON `"health":"unavailable"`), la surveillance saute le relevé et continue, le garde-fou avertit et poursuit |
+| `TIMEOUT_XFS_DB` / `TIMEOUT_E2FREEFRAG` | `60` / `60` | Délai de `xfs_db` / `e2freefrag` (analyse des zones libres). Dépassé : avertissement, espace libre « indisponible » |
+| `TIMEOUT_FINDMNT` | `10` | Délai de `findmnt` et `lsblk`. Dépassé pendant les vérifications de sécurité : refus (code `10`), la décision ne pouvant pas être prise. `xfs_fsr` et `e4defrag` n'ont pas de délai (longs par nature, déjà surveillés) |
 
-Priorité, de la plus faible à la plus forte : défauts < `/etc/acmefrag/acmefrag.conf` < fichier utilisateur < variables d'environnement `ACMEFRAG_<CLE>` (ex. `ACMEFRAG_DEFAULT_TARGET`) < options. `--config FICHIER` remplace les deux fichiers. L'ancien `local.conf` voisin du script n'est plus lu (un avertissement indique le nouveau chemin). Les variables d'environnement sont en général effacées par `sudo`. En root, un fichier de configuration modifiable par un autre compte est refusé (code 8). Pour les tests uniquement : `ACMEFRAG_SYSTEM_CONF` et `ACMEFRAG_USER_CONF` remplacent les deux chemins, `ACMEFRAG_STATE_DIR` le dossier d'état (les contrôles de confiance s'y appliquent quand même).
+Priorité, de la plus faible à la plus forte : défauts < `/etc/acmefrag/acmefrag.conf` < fichier utilisateur < variables d'environnement `ACMEFRAG_<CLE>` (ex. `ACMEFRAG_DEFAULT_TARGET`) < options. `--config FICHIER` remplace les deux fichiers. L'ancien `local.conf` voisin du script n'est plus lu (un avertissement indique le nouveau chemin). Les variables d'environnement sont en général effacées par `sudo`. En root, un fichier de configuration modifiable par un autre compte est refusé (code 8). Pour les tests uniquement : `ACMEFRAG_SYSTEM_CONF` et `ACMEFRAG_USER_CONF` remplacent les deux chemins, `ACMEFRAG_STATE_DIR` le dossier d'état (les contrôles de confiance s'y appliquent quand même), `ACMEFRAG_TEST_BASH_VERSION` (« MAJEUR MINEUR ») simule une version de bash pour le contrôle de la 4.4 minimale.
 
 ---
 

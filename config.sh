@@ -27,6 +27,7 @@ CONFIG_KEYS=(
     MONITOR_ENABLE MONITOR_INTERVAL_SEC SMART_BAD_SECTOR_THRESHOLD
     SMART_BAD_SECTOR_DRIFT_THRESHOLD DISK_TEMP_THRESHOLD_C SYSTEM_TEMP_THRESHOLD_C
     AUTO_STOP_ON_ALERT SMART_TEMP_ALERT_C SMART_GUARD_DAYS
+    TIMEOUT_SMART TIMEOUT_XFS_DB TIMEOUT_E2FREEFRAG TIMEOUT_FINDMNT
 )
 CONFIG_BOOL_KEYS=(ALLOW_ROOT_FS ALLOW_SSD_DEFRAG QOS_ENABLE MONITOR_ENABLE AUTO_STOP_ON_ALERT)
 CONFIG_LIST_KEYS=(SCAN_EXCLUDES)   # une ligne, éléments séparés par des espaces
@@ -98,6 +99,22 @@ config_set_defaults() {
     SMART_TEMP_ALERT_C=55          # alerte si la température dépasse strictement ce seuil (°C)
     SMART_GUARD_DAYS=30            # période du garde-fou « réalloués en hausse » (jours)
 
+    # --- Délais des commandes externes (secondes) ----------------------------------
+    # Toute commande qui peut rester bloquée (disque en veille, boîtier muet) est lancée
+    # sous `timeout` : SIGTERM au délai, SIGKILL 5 s plus tard. Entiers >= 1 : un délai
+    # ne se désactive pas (0 est refusé, code 2).
+    #  - smartctl dépassé : --health sort en code 13 (JSON health "unavailable") ; la
+    #    surveillance saute le relevé et continue ; le garde-fou avant défragmentation
+    #    avertit et poursuit (comme pour une mesure impossible).
+    #  - xfs_db / e2freefrag dépassés : avertissement, espace libre « indisponible ».
+    #  - findmnt / lsblk dépassés pendant les vérifications de sécurité : refus (code 10),
+    #    car la décision de sécurité ne peut pas être prise.
+    # xfs_fsr et e4defrag n'ont pas de délai ici : longs par nature, déjà surveillés.
+    TIMEOUT_SMART=20
+    TIMEOUT_XFS_DB=60
+    TIMEOUT_E2FREEFRAG=60
+    TIMEOUT_FINDMNT=10             # findmnt et lsblk
+
     # --- Options d'exécution (modifiées par la ligne de commande) -------------------
     DRY_RUN=false
     FORCE_SSD=false
@@ -111,7 +128,8 @@ validate_config() {
     for var in INTEL_THRESHOLD_MO DEFAULT_MIN_EXTENTS DEFAULT_TOP_LIMIT MIN_FILE_AGE_MIN \
                GLOBAL_FSR_TIMEOUT_SEC REPORT_MAX_AGE_DAYS QOS_NICE QOS_IO_CLASS \
                MONITOR_INTERVAL_SEC SMART_BAD_SECTOR_THRESHOLD SMART_BAD_SECTOR_DRIFT_THRESHOLD \
-               DISK_TEMP_THRESHOLD_C SYSTEM_TEMP_THRESHOLD_C SMART_TEMP_ALERT_C SMART_GUARD_DAYS; do
+               DISK_TEMP_THRESHOLD_C SYSTEM_TEMP_THRESHOLD_C SMART_TEMP_ALERT_C SMART_GUARD_DAYS \
+               TIMEOUT_SMART TIMEOUT_XFS_DB TIMEOUT_E2FREEFRAG TIMEOUT_FINDMNT; do
         if ! is_uint "${!var}"; then
             err "$(t err_cfg_uint "$var" "${!var}")"
             errors=$((errors + 1))
@@ -126,6 +144,11 @@ validate_config() {
     if is_uint "$MONITOR_INTERVAL_SEC" && (( MONITOR_INTERVAL_SEC < 1 )); then
         err "$(t err_cfg_min MONITOR_INTERVAL_SEC 1)"; errors=$((errors + 1))
     fi
+    for var in TIMEOUT_SMART TIMEOUT_XFS_DB TIMEOUT_E2FREEFRAG TIMEOUT_FINDMNT; do
+        if is_uint "${!var}" && (( ${!var} < 1 )); then
+            err "$(t err_cfg_min "$var" 1)"; errors=$((errors + 1))
+        fi
+    done
     if is_uint "$SMART_GUARD_DAYS" && (( SMART_GUARD_DAYS < 1 || SMART_GUARD_DAYS > 3650 )); then
         err "$(t err_cfg_range SMART_GUARD_DAYS 1 3650)"; errors=$((errors + 1))
     fi

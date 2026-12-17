@@ -113,6 +113,9 @@ todo_root_fs=Montez le disque, ou autorisez la racine avec ALLOW_ROOT_FS.
 why_root_fs=le disque n'est peut-être pas monté
 err_ro=%s est monté en lecture seule.
 todo_ro=Remontez-le en lecture-écriture (mount -o remount,rw).
+err_probe_timeout=%s ne répond pas dans les %s s : vérifications de sécurité impossibles, refus.
+todo_probe_timeout=Réessayez ; si cela dure, vérifiez le montage (périphérique bloqué ?) ou augmentez TIMEOUT_FINDMNT.
+why_probe_timeout=sans cette réponse, la sûreté de la cible ne peut pas être établie
 ok_hdd=Disque mécanique (HDD) : défragmentation utile
 warn_ssd=Le disque est un SSD/NVMe : la défragmentation use la mémoire flash sans gain.
 warn_disk_unknown=Type de disque indéterminé : peut-être un SSD.
@@ -137,6 +140,8 @@ err_bad_choice=Choix invalide
 smart_unavailable=SMART indisponible sur %s (smartmontools absent ou boîtier externe non supporté)
 ok_monitor_started=Surveillance active sur %s (relevé toutes les %ss)
 log_monitor_alerts=surveillance : alertes %s
+log_cmd_timeout=%s sans réponse après %s s : interrompu
+warn_monitor_smart_timeout=SMART sans réponse après %s s : relevé sauté, la surveillance continue (prochain essai dans %s s)
 monitor_status=surveillance : bad_sectors=%s bad_drift=+%s disk_temp=%s system_temp=%s alerts=%s
 
 # --- Scan
@@ -203,6 +208,7 @@ free_line_excellent=Espace libre : %s%% occupé sur %s, zones libres ~ %s Mo : e
 free_line_ok=Espace libre : %s%% occupé sur %s, zones libres ~ %s Mo : correct (légèrement morcelé)
 free_line_bad=Espace libre : %s%% occupé sur %s, zones libres ~ %s Mo : critique (très haché, la défragmentation échouera souvent)
 free_line_unknown=Espace libre : %s%% occupé sur %s : analyse des zones libres indisponible (xfs_db / e2freefrag absent ou illisible)
+warn_free_timeout=%s sans réponse après %s s : analyse des zones libres indisponible
 warn_disk_full=Disque rempli à plus de 90 %% : xfs_fsr/e4defrag manqueront de place contiguë.
 title_summary=RÉSUMÉ DE LA SESSION
 sum_ok=[OK]       Défragmentés          : %s
@@ -258,6 +264,8 @@ fmt_delta=%s : %s → %s
 fmt_value=%s : %s
 health_temp_alert=Température %s °C au-dessus du seuil (%s °C)
 hu_standby=%s en veille : mesure reportée (disque non réveillé)
+hu_smart_timeout=%s : SMART sans réponse après %s s : mesure impossible
+hu_mount_timeout=%s : le montage ne répond pas après %s s : mesure impossible
 hu_history_link=Historique refusé (lien symbolique) : %s
 hu_history_unwritable=historique non inscriptible : %s
 hu_target_missing=cible %s absente ou disque non monté

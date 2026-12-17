@@ -68,6 +68,30 @@ check_dependencies() {
 is_uint() { [[ "${1:-}" =~ ^(0|[1-9][0-9]*)$ ]]; }
 is_true() { [[ "${1,,}" == "true" ]]; }
 
+# Commande externe qui peut bloquer (disque en veille, boîtier muet) : jamais sans
+# délai. run_with_timeout SECONDES COMMANDE… renvoie le code de la commande, ou 124
+# si le délai est dépassé (aussi quand elle n'a cédé qu'au SIGKILL, 5 s après le
+# SIGTERM : 137 devient 124). Le WARN du journal nomme la commande et le délai, jamais
+# ses arguments (numéro de série, chemin). À réserver aux outils courts : xfs_fsr et
+# e4defrag sont longs par nature et surveillés par ailleurs.
+run_with_timeout() {
+    local secs="$1" rc=0 name arg; shift
+    timeout --kill-after=5 "$secs" "$@" || rc=$?
+    if (( rc == 124 || rc == 137 )); then
+        # « env VAR=valeur commande » : c'est la commande qu'on nomme
+        name="$1"
+        if [[ "$name" == env ]]; then
+            for arg in "${@:2}"; do
+                [[ "$arg" == -* || "$arg" == *=* ]] && continue
+                name="$arg"; break
+            done
+        fi
+        log_write WARN "$(t log_cmd_timeout "${name##*/}" "$secs")"
+        return 124
+    fi
+    return "$rc"
+}
+
 # Texte d'un autre processus (nom de fichier…) sans caractère de contrôle : une
 # séquence de terminal ne doit atteindre ni l'écran de root ni le journal.
 printable() { local _p; printable_to _p "$1"; printf '%s\n' "$_p"; }
@@ -83,36 +107,58 @@ human_size() { LC_ALL=C awk "$AWK_HUMAN"' BEGIN { print human(ARGV[1]) }' "$1"; 
 
 # --- Système de fichiers -----------------------------------------------------
 # Toutes ces fonctions acceptent n'importe quel chemin situé DANS le montage.
-fs_type()   { findmnt -no FSTYPE -T "$1" 2>/dev/null | head -n1; }
+# Première ligne de la sortie de findmnt (vide si findmnt échoue) ; 124 si le délai
+# TIMEOUT_FINDMNT est dépassé (sortie vide).
+_findmnt_first() {
+    local out rc=0
+    out=$(run_with_timeout "$TIMEOUT_FINDMNT" findmnt "$@" 2>/dev/null) || rc=$?
+    (( rc == 124 )) && return 124
+    printf '%s\n' "${out%%$'\n'*}"
+}
+# Les accesseurs ci-dessous rendent une valeur vide si findmnt échoue ou expire : chaque
+# vérification de sécurité refuse alors (fermeture par défaut), voir check_mount_query.
+fs_type()   { _findmnt_first -no FSTYPE -T "$1" || true; }
 # Source sans le sous-dossier d'un bind mount ("/dev/sda1[/data]" -> "/dev/sda1")
-fs_source() { local s; s=$(findmnt -no SOURCE -T "$1" 2>/dev/null | head -n1); printf '%s\n' "${s%%\[*}"; }
+fs_source() { local s; s=$(_findmnt_first -no SOURCE -T "$1") || true; printf '%s\n' "${s%%\[*}"; }
 # Numéro du périphérique monté (MAJ:MIN) : identique pour un bind mount et son origine
 # (findmnt le complète par des espaces : retirés)
-fs_devno()  { local d; d=$(findmnt -no MAJ:MIN -T "$1" 2>/dev/null | head -n1); printf '%s\n' "${d//[[:space:]]/}"; }
-fs_target() { findmnt -no TARGET -T "$1" 2>/dev/null | head -n1; }
-fs_options(){ findmnt -no OPTIONS -T "$1" 2>/dev/null | head -n1; }
+fs_devno()  { local d; d=$(_findmnt_first -no MAJ:MIN -T "$1") || true; printf '%s\n' "${d//[[:space:]]/}"; }
+fs_target() { _findmnt_first -no TARGET -T "$1" || true; }
+fs_options(){ _findmnt_first -no OPTIONS -T "$1" || true; }
 
 # Espace disponible en octets sur le FS qui contient $1
 fs_avail_bytes() { df -B1 --output=avail "$1" 2>/dev/null | tail -n1 | tr -d ' '; }
 
 # Disque physique portant la source (ex: /dev/sda1 -> sda, nvme0n1p2 -> nvme0n1),
 # en remontant LUKS et LVM jusqu'au TYPE « disk » ; à défaut (loop…), la source.
+# Renvoie 124 (rien affiché) si lsblk dépasse TIMEOUT_FINDMNT.
 parent_disk() {
-    local src="$1" disk
-    disk=$(lsblk -nslo NAME,TYPE -- "$src" 2>/dev/null | awk '$2 == "disk" { print $1; exit }')
+    local src="$1" disk out rc=0
+    out=$(run_with_timeout "$TIMEOUT_FINDMNT" lsblk -nslo NAME,TYPE -- "$src" 2>/dev/null) || rc=$?
+    (( rc == 124 )) && return 124
+    disk=$(awk '$2 == "disk" { print $1; exit }' <<< "$out")
     printf '%s\n' "${disk:-$(basename -- "$src")}"
 }
 
 # "0" (SSD), "1" (rotatif) ou vide, d'après le noyau
 _disk_rotational() { cat "/sys/block/$1/queue/rotational" 2>/dev/null || true; }
 
-# Périphérique du disque physique qui porte le dossier $1 (ex: /dev/sda)
-disk_device() { printf '/dev/%s\n' "$(parent_disk "$(fs_source "$1")")"; }
+# Périphérique du disque physique qui porte le dossier $1 (ex: /dev/sda) ;
+# 1 si la source du montage reste inconnue (findmnt en échec ou expiré), 124 si lsblk expire.
+disk_device() {
+    local src disk
+    src=$(fs_source "$1")
+    [[ -n "$src" ]] || return 1
+    disk=$(parent_disk "$src") || return 124
+    printf '/dev/%s\n' "$disk"
+}
 
-# "ssd", "hdd" ou "unknown"
+# "ssd", "hdd" ou "unknown" ; 1 si la source du montage reste inconnue, 124 si lsblk expire
 disk_kind() {
-    local disk rota
-    disk=$(parent_disk "$(fs_source "$1")")
+    local disk rota src
+    src=$(fs_source "$1")
+    [[ -n "$src" ]] || return 1
+    disk=$(parent_disk "$src") || return 124
     [[ "$disk" == nvme* ]] && { echo ssd; return 0; }
     rota=$(_disk_rotational "$disk")
     case "$rota" in

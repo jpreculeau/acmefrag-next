@@ -452,6 +452,13 @@ lsblk() {
 }
 _disk_rotational() { case "$1" in sda) echo 1 ;; sdz) echo "" ;; nvme9n1) echo 1 ;; *) echo 0 ;; esac; }
 }
+# findmnt et lsblk passent par `timeout` (un programme, pas une fonction) : les faux deviennent des scripts
+MNB="$ROOT/.faux-montages"; mkdir -p "$MNB"
+for outil in findmnt lsblk; do
+    { echo '#!/usr/bin/env bash'; declare -f "$outil"; echo "$outil \"\$@\""; } > "$MNB/$outil"; chmod +x "$MNB/$outil"
+    unset -f "$outil"
+done
+PATH_AVANT_MONTAGES="$PATH"; export PATH="$MNB:$PATH"
 check "bind mount du FS racine -> refusé" not check_not_root_fs /mnt/lie/data
 check "disque monté -> pas le FS racine" check_not_root_fs /srv/data/data
 check "disque d'une partition -> /dev/sda" eq "$(disk_device /srv/data/data)" /dev/sda
@@ -749,17 +756,21 @@ check "surveillance active hors simulation" eval 'DRY_RUN=false MONITOR_ENABLE=t
 check "surveillance désactivée par --no-monitor" not eval 'DRY_RUN=false MONITOR_ENABLE=false monitor_wanted auto'
 check "locale : LC_ALL de l'appelant conservé (détection de la langue)" bash -c "LC_ALL=fr_FR.UTF-8; source '$ROOT/AcmeFrag.sh'; [[ \$LC_ALL == fr_FR.UTF-8 ]]"
 check "locale : le tri du CSV est en LC_ALL=C quelle que soit la locale" grep -q 'LC_ALL=C sort' "$ROOT/lib/scan_functions.sh"
+PATH="$PATH_AVANT_MONTAGES"
 check "--sante : --dry-run ignoré, et dit" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; CLI_TARGET=/nulle-part CLI_DRY_RUN=true; out=\$(run_health_mode 2>&1); grep -q -- 'Ignoré avec --health (lecture seule) : --dry-run' <<< \"\$out\""
 rm -rf "$MN"
 
 echo "espace libre"
 # Grand disque XFS : au-delà de 10^6 blocs, xfs_db écrit la moyenne en notation
 # scientifique (5.37553e+06), à ne pas lire « 5 blocs ».
+XDB="$ROOT/.faux-xfs-db"; mkdir -p "$XDB"     # xfs_db passe par `timeout` : un programme, pas une fonction
+# shellcheck disable=SC2016  # développé par le faux outil
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$FAUX_XFS_DB"\n' > "$XDB/xfs_db"; chmod +x "$XDB/xfs_db"
 # shellcheck disable=SC2317  # bouchons appelés indirectement
 free_avg_mo() (  # $1 = extents libres, $2 = blocs libres, $3 = moyenne affichée
-    FAUX_XFS_DB=$(printf 'total free extents %s\ntotal free blocks %s\naverage free extent size %s' "$@")
+    FAUX_XFS_DB=$(printf 'total free extents %s\ntotal free blocks %s\naverage free extent size %s' "$@"); export FAUX_XFS_DB
+    PATH="$XDB:$PATH"
     fs_type() { echo xfs; }; fs_source() { echo /dev/null; }; stat() { echo 4096; }
-    xfs_db() { printf '%s\n' "$FAUX_XFS_DB"; }
     _avg_free_extent_mo /m
 )
 check "XFS : moyenne en notation scientifique" eq "$(free_avg_mo 413 2220092667 5.37553e+06)" 20998
@@ -973,6 +984,7 @@ main_rc() {
     return "$rc"
 }
 rc_of() { local rc=0; "$@" || rc=$?; echo "$rc"; }
+rc_quiet() { local rc=0; "$@" </dev/null >/dev/null 2>&1 || rc=$?; echo "$rc"; }   # code seul : sortie et entrée écartées
 HSTUB='check_directory_exists() { return 0; }; check_not_root_fs() { return 0; }'
 check "refus de sécurité -> code 10" eq "$(rc_of main_rc 'run_security_checks() { return 1; }' --auto --dry-run "$CL/cible")" 10
 # shellcheck disable=SC2016  # le bouchon est évalué dans le processus de main, pas ici
@@ -1683,6 +1695,7 @@ no_hardcoded() {  # no_hardcoded DOSSIER FICHIER… : lignes « fichier:n: texte
 # Exceptions : (fichier, motif du texte) ; chacune est un contrat machine, un amorçage avant le chargement du catalogue, ou un texte de structure du journal.
 declare -a HC_ALLOWED=(   # « fichier|début exact du texte »
     'AcmeFrag.sh|   ❌ Refus : '                      # amorçage : refus de confiance avant tout chargement (le catalogue n'est pas encore lisible)
+    'AcmeFrag.sh|AcmeFrag: bash 4.4 ou plus récent requis'  # amorçage : bash trop ancien, une ligne FR+EN avant tout chargement (pas de catalogue)
     'lib/i18n.sh|   ❌ Refus : '                      # amorçage : catalogue ou aide non fiable (le catalogue n'est pas utilisable)
     'lib/i18n.sh|   ⚠️  Catalogue de messages illisible'  # amorçage : catalogue illisible, repli sur le français
     'lib/i18n.sh|message catalogue: '    # journal : clé absente (diagnostic du catalogue lui-même, pas un message d'usage)
@@ -1745,6 +1758,168 @@ check "pré-lecture : « --config --lang en » ne fixe pas la langue" eq "$(bash
 check "anglais : « allow the root filesystem »" grep -q '^todo_root_fs=.*allow the root filesystem with ALLOW_ROOT_FS' "$ROOT/locale/en.msg"
 check "anglais : « environment variable %s »" grep -q '^where_env=environment variable %s' "$ROOT/locale/en.msg"
 rm -rf "$XT"
+echo "délais des commandes externes"
+TO="$ROOT/.timeouts"; mkdir -p "$TO/bin" "$TO/run" "$TO/scan"
+# Faux outils qui ne répondent jamais (30 s) : seuls les délais d'une seconde les arrêtent
+for outil in smartctl xfs_db e2freefrag findmnt lsblk; do
+    printf '#!/usr/bin/env bash\nexec sleep 30\n' > "$TO/bin/$outil"; chmod +x "$TO/bin/$outil"
+done
+# Durée écoulée en secondes entières (SECONDS), pour les bornes larges : une machine chargée ne doit pas faire échouer
+borne() { local d=$SECONDS; "$@"; local rc=$?; BORNE_S=$((SECONDS - d)); return "$rc"; }
+rwt() { RWT_RC=0; borne run_with_timeout "$@" >/dev/null 2>&1 || RWT_RC=$?; }
+rwt 5 true
+check "run_with_timeout : réussite transmise (0)" eq "$RWT_RC" 0
+rwt 5 bash -c 'exit 7'
+check "run_with_timeout : code de la commande transmis (7)" eq "$RWT_RC" 7
+rwt 1 sleep 30
+check "run_with_timeout : dépassement -> 124" eq "$RWT_RC" 124
+check "run_with_timeout : dépassement borné (< 8 s)" test "$BORNE_S" -lt 8
+rwt 1 bash -c 'trap "" TERM; sleep 30'
+check "run_with_timeout : commande qui ignore SIGTERM, tuée après le délai de grâce -> 124 aussi" eq "$RWT_RC" 124
+check "run_with_timeout : tuée après le délai de grâce en moins de 12 s" test "$BORNE_S" -lt 12
+check "run_with_timeout : sortie de la commande préservée" eq "$(run_with_timeout 5 printf '%s' abc)" abc
+( log_init "$TO/rwt.log"; run_with_timeout 1 bash -c 'sleep 30' SECRET-ARG ) >/dev/null 2>&1
+check "run_with_timeout : un WARN nomme la commande et le délai" grep -qE ' WARN bash .* 1 s' "$TO/rwt.log"
+check "run_with_timeout : aucun argument dans le journal" not grep -q 'SECRET-ARG' "$TO/rwt.log"
+( log_init "$TO/rwt2.log"; run_with_timeout 1 env LC_ALL=C sleep 30 ) >/dev/null 2>&1
+check "run_with_timeout : « env VAR=… cmd » nomme cmd" grep -qE ' WARN .*sleep' "$TO/rwt2.log"
+
+echo "délais : configuration"
+check "TIMEOUT_SMART/XFS_DB/E2FREEFRAG/FINDMNT : défauts 20 60 60 10" \
+    eq "$("$ROOT/AcmeFrag.sh" --print-config 2>/dev/null | grep -E '^TIMEOUT_' | sed 's/  #.*//' | tr '\n' ' ')" "TIMEOUT_SMART=20 TIMEOUT_XFS_DB=60 TIMEOUT_E2FREEFRAG=60 TIMEOUT_FINDMNT=10 "
+for k in SMART XFS_DB E2FREEFRAG FINDMNT; do
+    check "TIMEOUT_$k=0 -> code 2" eq "$(rc_quiet env "ACMEFRAG_TIMEOUT_$k=0" "$ROOT/AcmeFrag.sh" --auto --dry-run /x)" 2
+    check "TIMEOUT_$k=abc -> code 2" eq "$(rc_quiet env "ACMEFRAG_TIMEOUT_$k=abc" "$ROOT/AcmeFrag.sh" --auto --dry-run /x)" 2
+    check "TIMEOUT_$k documenté dans le README" grep -q "TIMEOUT_$k" "$ROOT/README.md"
+done
+check "TIMEOUT_SMART=0 : message de validation nomme la clé" grep -q 'TIMEOUT_SMART' <<< "$(ACMEFRAG_TIMEOUT_SMART=0 "$ROOT/AcmeFrag.sh" --auto --dry-run /x </dev/null 2>&1)"
+echo "TIMEOUT_SMART=7" > "$TO/t.conf"
+check "TIMEOUT_SMART lu depuis un fichier de configuration" grep -qx 'TIMEOUT_SMART=7  # --config' <<< "$("$ROOT/AcmeFrag.sh" --print-config --config "$TO/t.conf" 2>&1)"
+
+echo "délais : smartctl, santé et surveillance"
+HS8="$HST2"
+rm -rf "$CO/xdg"
+d=$SECONDS
+PATH="$TO/bin:$PATH" ACMEFRAG_TIMEOUT_SMART=1 cons_main "$HS8" --health --format json "$OC/scan"; rc=$?
+BORNE_S=$((SECONDS - d))
+check "smartctl_hang_times_out : --health -> code 13" eq "$rc" 13
+check "smartctl_hang_times_out : fin dans le délai (< 8 s)" test "$BORNE_S" -lt 8
+check "smartctl_hang_times_out : JSON health unavailable, exit 13" eq "$(jget health < "$CO/out")/$(jget exit < "$CO/out")" unavailable/13
+check "smartctl_hang_times_out : une seule ligne JSON sur stdout" eq "$(wc -l < "$CO/out")" 1
+check "smartctl_hang_times_out : le délai est expliqué sur stderr" grep -q 'SMART' "$CO/err"
+rm -rf "$CO/xdg"
+PATH="$TO/bin:$PATH" ACMEFRAG_TIMEOUT_SMART=1 cons_main "$HS8" --health "$OC/scan"; rc=$?
+check "smartctl_hang_times_out : texte -> code 13 et ligne BILAN SANTÉ sur stdout" eq "$rc/$(grep -c 'BILAN SANTÉ' "$CO/out")" 13/1
+rm -rf "$CO/xdg"
+# Garde-fou avant défragmentation : un smartctl muet n'est pas un refus (comme une mesure impossible)
+check "garde-fou : smartctl muet -> avertissement, poursuite (code 0)" bash -c "
+    source '$ROOT/AcmeFrag.sh'; load_modules; set +e; VERBOSITY=2; TIMEOUT_SMART=1
+    disk_device() { echo /dev/fake; }; PATH='$TO/bin':\$PATH
+    out=\$(check_disk_health /x 2>&1); rc=\$?; [[ \$rc -eq 0 && \$out == *'/dev/fake'* ]]"
+
+# Surveillance : un smartctl muet ne l'arrête jamais
+MT="$TO/mon"; mkdir -p "$MT"
+bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; VERBOSITY=2; TIMEOUT_SMART=1 MONITOR_INTERVAL_SEC=1 AUTO_STOP_ON_ALERT=true
+    LOG_OK=false; MONITOR_DIR='$MT'; PATH='$TO/bin':\$PATH
+    _system_temp() { echo 30; }
+    _monitor_loop /dev/fake '' true \$\$ &
+    lp=\$!
+    for _ in \$(seq 1 40); do [[ -f '$MT/status' ]] && break; sleep 0.5; done
+    sleep 3                      # au moins un second relevé, lui aussi expiré
+    kill -0 \$lp 2>/dev/null && echo vivant > '$MT/etat'
+    kill \$lp 2>/dev/null; wait \$lp 2>/dev/null" > "$MT/sortie" 2>&1
+check "surveillance : smartctl muet -> la boucle continue (processus vivant)" eq "$(cat "$MT/etat" 2>/dev/null)" vivant
+check "surveillance : smartctl muet -> relevé écrit, valeurs NA, aucune alerte" grep -qx 'alerts=none' "$MT/status"
+check "surveillance : smartctl muet -> valeurs NA" grep -qx 'bad_sectors=NA' "$MT/status"
+check "surveillance : smartctl muet -> jamais de demande d'arrêt" not test -e "$MT/stop"
+check "surveillance : smartctl muet -> un seul avertissement affiché" eq "$(grep -c 'SMART' "$MT/sortie")" 1
+rm -rf "$MT"
+
+echo "délais : espace libre (xfs_db, e2freefrag)"
+mkdir -p "$TO/cible"
+free_try() {  # free_try FS : _avg_free_extent_mo avec l'outil muet
+    PATH="$TO/bin:$PATH" TIMEOUT_XFS_DB=1 TIMEOUT_E2FREEFRAG=1 bash -c "
+        source '$ROOT/AcmeFrag.sh'; load_modules; set +e; VERBOSITY=2; LOG_OK=false
+        fs_type() { echo $1; }; fs_source() { echo /dev/fake; }
+        TIMEOUT_XFS_DB=1 TIMEOUT_E2FREEFRAG=1
+        _avg_free_extent_mo '$TO/cible'; echo \"rc=\$?\"" 2>&1
+}
+d=$SECONDS; out=$(free_try xfs); BORNE_S=$((SECONDS - d))
+check "xfs_db_hang_warns : avertissement nommant xfs_db" grep -q 'xfs_db' <<< "$out"
+check "xfs_db_hang_warns : espace libre indisponible (code 1)" grep -qx 'rc=1' <<< "$out"
+check "xfs_db_hang_warns : borné (< 8 s)" test "$BORNE_S" -lt 8
+out=$(free_try ext4)
+check "e2freefrag_hang_warns : avertissement nommant e2freefrag" grep -q 'e2freefrag' <<< "$out"
+check "e2freefrag_hang_warns : espace libre indisponible (code 1)" grep -qx 'rc=1' <<< "$out"
+rm -rf "$CO/xdg"
+check "xfs_db muet : la ligne d'espace libre reste affichée comme indisponible" bash -c "
+    source '$ROOT/AcmeFrag.sh'; load_modules; set +e; VERBOSITY=2; LOG_OK=false
+    fs_type() { echo xfs; }; fs_source() { echo /dev/fake; }; TIMEOUT_XFS_DB=1; PATH='$TO/bin':\$PATH
+    out=\$(display_free_space_status '$TO/cible' 2>&1); [[ \$out == *'indisponible'* ]]"
+
+echo "délais : findmnt et lsblk (refus par défaut)"
+# shellcheck disable=SC2016  # développé dans le processus testé
+fm_main() {  # fm_main OUTIL : main complet, l'outil muet, cible existante
+    local rc=0
+    PATH="$TO/bin:$PATH" ACMEFRAG_TIMEOUT_FINDMNT=1 bash -c "
+        source '$ROOT/AcmeFrag.sh'; load_modules; set +e
+        ensure_root() { :; }; apply_qos() { :; }; monitor_wanted() { return 1; }
+        export XDG_STATE_HOME='$TO/xdg' XDG_RUNTIME_DIR='$TO/run'
+        main \"\$@\"" _ --auto --dry-run "$TO/cible" > "$TO/main.out" 2>&1 || rc=$?
+    return "$rc"
+}
+d=$SECONDS; fm_main; rc=$?; BORNE_S=$((SECONDS - d))
+check "findmnt_hang_refuses : code 10" eq "$rc" 10
+check "findmnt_hang_refuses : borné (< 12 s)" test "$BORNE_S" -lt 12
+check "findmnt_hang_refuses : message qui nomme le délai" grep -qi 'findmnt' "$TO/main.out"
+rm -rf "$TO/xdg"
+check "lsblk muet : vérification SSD refusée (fermeture par défaut)" bash -c "
+    source '$ROOT/AcmeFrag.sh'; load_modules; set +e; VERBOSITY=2; LOG_OK=false
+    fs_source() { echo /dev/fake; }; TIMEOUT_FINDMNT=1; PATH='$TO/bin':\$PATH
+    out=\$(check_ssd_warning '$TO/cible' 2>&1); rc=\$?; [[ \$rc -eq 1 && \$out == *lsblk* ]]"
+check "lsblk muet : disk_device propage l'échec" bash -c "
+    source '$ROOT/AcmeFrag.sh'; load_modules; set +e; LOG_OK=false
+    fs_source() { echo /dev/fake; }; TIMEOUT_FINDMNT=1; PATH='$TO/bin':\$PATH
+    disk_device '$TO/cible' >/dev/null 2>&1; [[ \$? -eq 124 ]]"
+check "findmnt muet : le menu des montages est vide, sans blocage" bash -c "
+    source '$ROOT/AcmeFrag.sh'; load_modules; set +e; LOG_OK=false
+    fs_devno() { echo 1:1; }; TIMEOUT_FINDMNT=1; PATH='$TO/bin':\$PATH
+    [[ -z \$(detect_available_disks 2>/dev/null) ]]"
+check "--health : findmnt muet -> code 13" bash -c "
+    source '$ROOT/AcmeFrag.sh'; load_modules; set +e; LOG_OK=false; VERBOSITY=0
+    fs_source() { echo /dev/fake; }; TIMEOUT_FINDMNT=1; PATH='$TO/bin':\$PATH
+    mkdir -p '$TO/h'; STATE_DIR='$TO/h'
+    run_health_check '$TO/cible' >/dev/null 2>&1; [[ \$? -eq 13 ]]"
+
+echo "délais : tous les appels passent par run_with_timeout"
+# Toute ligne de code (hors commentaire) qui lance l'un de ces outils doit passer par run_with_timeout
+# (« command -v » et les listes de noms d'outils ne sont pas des appels).
+sans_garde=$(for f in "$ROOT"/lib/*.sh "$ROOT/AcmeFrag.sh"; do
+        sed -E 's/[[:space:]]+#.*$//' "$f" | grep -nE '(^|[^[:alnum:]_./-])(smartctl|xfs_db|e2freefrag|findmnt|lsblk)([[:space:]]|$)' \
+            | grep -vE '^[0-9]+:[[:space:]]*#|run_with_timeout|command -v|REQUIRED_TOOLS|echo "|\(t |for tool in' | sed "s|^|${f#"$ROOT"/}:|" || true
+    done)
+check "aucun appel nu à smartctl, xfs_db, e2freefrag, findmnt, lsblk" eq "$sans_garde" ""
+check "smartctl, xfs_db, e2freefrag, findmnt, lsblk : appels gardés trouvés" \
+    test "$(cat "$ROOT"/lib/*.sh | grep -cE 'run_with_timeout[^#]*(smartctl|xfs_db|e2freefrag|findmnt|lsblk)')" -ge 8
+check "xfs_fsr et e4defrag ne sont pas sous timeout (longs par nature, déjà surveillés)" \
+    not grep -qE 'run_with_timeout[^#]*(xfs_fsr|e4defrag)' "$ROOT"/lib/*.sh
+check "timeout dans les deux listes d'outils requis" bash -c "source '$ROOT/AcmeFrag.sh'; [[ \" \${REQUIRED_TOOLS[*]} \" == *' timeout '* && \" \${REQUIRED_TOOLS_HEALTH[*]} \" == *' timeout '* ]] || { load_modules; [[ \" \${REQUIRED_TOOLS[*]} \" == *' timeout'* && \" \${REQUIRED_TOOLS_HEALTH[*]} \" == *' timeout'* ]]; }"
+
+echo "version de bash"
+old_bash() { local rc=0; ACMEFRAG_TEST_BASH_VERSION="$1" "$ROOT/AcmeFrag.sh" --version >"$TO/bash.out" 2>&1 </dev/null || rc=$?; echo "$rc"; }
+check "old_bash_refused : bash 4.3 -> code 3" eq "$(old_bash '4 3')" 3
+check "old_bash_refused : bash 3.2 -> code 3" eq "$(old_bash '3 2')" 3
+check "old_bash_refused : un seul message, FR et EN, version trouvée" eq "$(wc -l < "$TO/bash.out")/$(grep -c '4\.4' "$TO/bash.out")/$(grep -c 'bash 3\.2\|3\.2' "$TO/bash.out")" 1/1/1
+check "old_bash_refused : message en français et en anglais" bash -c "grep -q 'requis' '$TO/bash.out' && grep -q 'required' '$TO/bash.out'"
+check "bash 4.4 accepté" eq "$(old_bash '4 4')" 0
+check "bash 5.2 accepté" eq "$(old_bash '5 2')" 0
+check "bash réel : sans variable d'essai, la vraie version décide" eq "$(rc_quiet "$ROOT/AcmeFrag.sh" --version)" 0
+check "version de bash : contrôle en tête de fichier, avant tout source" bash -c "
+    n=\$(grep -n 'BASH_VERSINFO' '$ROOT/AcmeFrag.sh' | head -n1 | cut -d: -f1)
+    s=\$(grep -nE '^[[:space:]]*(source|\\.)[[:space:]]|^set -' '$ROOT/AcmeFrag.sh' | head -n1 | cut -d: -f1)
+    [[ -n \$n && -n \$s && \$n -lt \$s ]]"
+rm -rf "$TO"
+
 echo "isolation"
 check "aucun appel à sudo pendant les tests" eq "$(cat "$SUDO_LOG")" ""
 

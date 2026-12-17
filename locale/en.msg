@@ -116,6 +116,9 @@ todo_root_fs=Mount the disk, or allow the root filesystem with ALLOW_ROOT_FS.
 why_root_fs=the disk may not be mounted
 err_ro=%s is mounted read-only.
 todo_ro=Remount it read-write (mount -o remount,rw).
+err_probe_timeout=%s did not answer within %s s: safety checks cannot be completed, refused.
+todo_probe_timeout=Try again; if it persists, check the mount (blocked device?) or raise TIMEOUT_FINDMNT.
+why_probe_timeout=without that answer, the safety of the target cannot be established
 ok_hdd=Mechanical disk (HDD): defragmentation is useful
 warn_ssd=The disk is an SSD/NVMe: defragmentation wears the flash memory for no gain.
 warn_disk_unknown=Disk type unknown: possibly an SSD.
@@ -140,6 +143,8 @@ err_bad_choice=Invalid choice
 smart_unavailable=SMART unavailable on %s (smartmontools missing or external enclosure not supported)
 ok_monitor_started=Monitoring active on %s (reading every %ss)
 log_monitor_alerts=monitor: alerts %s
+log_cmd_timeout=%s gave no answer after %s s: interrupted
+warn_monitor_smart_timeout=SMART gave no answer after %s s: reading skipped, monitoring continues (next try in %s s)
 monitor_status=monitor: bad_sectors=%s bad_drift=+%s disk_temp=%s system_temp=%s alerts=%s
 
 # --- Scan
@@ -206,6 +211,7 @@ free_line_excellent=Free space: %s%% used on %s, free areas ~ %s MB: excellent (
 free_line_ok=Free space: %s%% used on %s, free areas ~ %s MB: fair (slightly fragmented)
 free_line_bad=Free space: %s%% used on %s, free areas ~ %s MB: critical (heavily fragmented, defragmentation will often fail)
 free_line_unknown=Free space: %s%% used on %s: free-area analysis unavailable (xfs_db / e2freefrag missing or unreadable)
+warn_free_timeout=%s gave no answer after %s s: free-area analysis unavailable
 warn_disk_full=Disk more than 90 %% full: xfs_fsr/e4defrag will lack contiguous space.
 title_summary=SESSION SUMMARY
 sum_ok=[OK]        Defragmented           : %s
@@ -261,6 +267,8 @@ fmt_delta=%s: %s → %s
 fmt_value=%s: %s
 health_temp_alert=Temperature %s °C above the threshold (%s °C)
 hu_standby=%s in standby: measurement postponed (disk not woken up)
+hu_smart_timeout=%s: SMART gave no answer after %s s: measurement impossible
+hu_mount_timeout=%s: the mount gave no answer after %s s: measurement impossible
 hu_history_link=History refused (symbolic link): %s
 hu_history_unwritable=history not writable: %s
 hu_target_missing=target %s missing or disk not mounted
