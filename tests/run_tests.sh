@@ -161,6 +161,13 @@ lc=$("$ROOT/AcmeFrag.sh" --print-config 2>&1)
 rm -f "$ROOT/local.conf"
 check "local.conf : avertissement d'une ligne avec le nouveau chemin" eq "$(grep -c 'local.conf n.est plus lu' <<< "$lc")" 1
 check "local.conf : jamais lu" grep -qx 'DEFAULT_TARGET=  # default' <<< "$lc"
+echo "ancien fichier système 4.x"
+printf 'DEFAULT_TARGET=/ne/doit/pas/etre/lu\n' > "$CF/old-etc.conf"
+oe=$(ACMEFRAG_LEGACY_SYSTEM_CONF="$CF/old-etc.conf" ACMEFRAG_SYSTEM_CONF="$CF/new-etc.conf" "$ROOT/AcmeFrag.sh" --print-config 2>&1)
+check "ancien /etc/acmefrag.conf : avertissement qui nomme l'ancien et le nouveau chemin" eq "$(grep -c "old-etc.conf n.est plus lu.*new-etc.conf" <<< "$oe")" 1
+check "ancien /etc/acmefrag.conf : jamais lu" grep -qx 'DEFAULT_TARGET=  # default' <<< "$oe"
+oe=$(ACMEFRAG_LEGACY_SYSTEM_CONF="$CF/absent-old.conf" "$ROOT/AcmeFrag.sh" --print-config 2>&1)
+check "ancien /etc/acmefrag.conf absent : aucun avertissement" eq "$(grep -c "n.est plus lu" <<< "$oe")" 0
 check "aucun source ni eval sur la configuration" bash -c "! grep -nE '^[^#]*(\beval\b|\bsource\b)' '$ROOT/lib/config.sh'"
 
 echo "parse_args"
@@ -2291,6 +2298,10 @@ check "m3 surveillance arrêtée : la sortie standard se ferme tout de suite (pa
 check "m7 QOS_NICE > 19 refusé (code d'usage)" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; QOS_NICE=20; ! validate_config 2>/dev/null"
 check "m7 QOS_NICE démesuré refusé sans débordement" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; QOS_NICE=99999999999999999999; ! validate_config 2>/dev/null"
 check "m7 QOS_NICE 0 et 19 acceptés" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; QOS_NICE=0; validate_config && QOS_NICE=19 && validate_config"
+check "QOS_IO_CLASS 1 (temps réel) refusé" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; QOS_IO_CLASS=1; ! validate_config 2>/dev/null"
+check "QOS_IO_CLASS 0 et 4 refusés" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; QOS_IO_CLASS=0; ! validate_config 2>/dev/null && QOS_IO_CLASS=4 && ! validate_config 2>/dev/null"
+check "QOS_IO_CLASS 2 et 3 acceptés" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; QOS_IO_CLASS=2; validate_config && QOS_IO_CLASS=3 && validate_config"
+check "QOS_IO_CLASS=1 : code 2 en ligne de commande" bash -c "ACMEFRAG_QOS_IO_CLASS=1 '$ROOT/AcmeFrag.sh' --print-config >/dev/null 2>&1; [[ \$? -eq 2 ]]"
 qos_text_n() { bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; PATH='$QZ/bin':\$PATH; QOS_ENABLE=true QOS_NICE=$1 QOS_IO_CLASS=3; qos_describe"; }
 check "m7 bandeau : parent déjà à nice 5, QOS_NICE=10 -> nice 15 : appliqué, valeur réelle" eq "$(FAKE_NICE=15 FAKE_IONICE=idle qos_text_n 10)" "nice 15 + ionice -c3"
 check "m7 bandeau : nice réel inférieur au demandé -> non appliqué" eq "$(FAKE_NICE=5 FAKE_IONICE=idle qos_text_n 10)" "non appliquée (nice 5, classe d'E/S 3)"

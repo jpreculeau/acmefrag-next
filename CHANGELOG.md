@@ -13,7 +13,8 @@ First release of this repository. See the [README](README.md) and the
   `${XDG_CONFIG_HOME:-~/.config}/acmefrag/acmefrag.conf` (under sudo, the file
   `~/.config/acmefrag/acmefrag.conf` of the home directory of `SUDO_USER`). The
   `local.conf` next to the script is no longer read (a warning gives the new
-  path). Precedence: defaults, system file, user file, `ACMEFRAG_<KEY>`
+  path), and neither is the 4.x system file `/etc/acmefrag.conf` (a warning names
+  `/etc/acmefrag/acmefrag.conf`). Precedence: defaults, system file, user file, `ACMEFRAG_<KEY>`
   environment variables, options; unprefixed variables are ignored. Booleans
   accept `true|false|yes|no|1|0`. A list is one line, space-separated, with no
   glob expansion (so no spaces inside an item).
@@ -39,6 +40,8 @@ First release of this repository. See the [README](README.md) and the
   the monitor `5` becomes `11`, health alert `6` becomes `12`, health unavailable
   `7` becomes `13`. Update any script that tests `3`,
   `5`, `6` or `7`. See [docs/exit-codes.md](docs/exit-codes.md).
+- **`QOS_IO_CLASS` accepts only 2 (best-effort) and 3 (idle).** `1` (realtime)
+  is refused like any invalid value, with exit code 2.
 - **Options are in English; `-n` now means `--dry-run`.** Canonical names:
   `--threshold`, `--health`, `--force-health`. The French names stay as aliases
   (`--seuil`, `--sante`, `--force-sante`, `--aide`). The number of files is set

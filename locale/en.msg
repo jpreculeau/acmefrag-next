@@ -75,11 +75,12 @@ warn_cfg_bad_line=%s:%s: line ignored (expected KEY=value)
 warn_cfg_unknown_key=%s:%s: unknown key ignored: %s
 err_cfg_missing=Configuration file not found or unreadable: %s
 warn_cfg_user_untrusted=%s ignored: it is not trusted (owner other than root, or than the sudo user who owns AcmeFrag; or a link; or modifiable by another account)
+warn_cfg_legacy_etc=%s is no longer read: move its settings (KEY=value lines) to %s
 warn_cfg_localconf=%s is no longer read: move its settings (KEY=value lines) to %s
 err_cfg_uint=%s must be a non-negative integer (value: '%s')
 err_cfg_min=%s must be >= %s
 err_cfg_range=%s must be between %s and %s
-err_cfg_io_class=%s must be 1, 2 or 3
+err_cfg_io_class=%s must be 2 or 3
 err_cfg_report_dir=REPORT_DIR must be an absolute path (value: '%s')
 err_cfg_bool_value=%s must be true or false (value: '%s')
 

@@ -383,9 +383,11 @@ skipped with a warning (the check stays blocking, code 8, for `/etc` and for
 user file may be skipped (not trusted) and `/etc/acmefrag/acmefrag.conf` (mode
 `0600`) is only readable by root. Run `sudo acmefrag --print-config` to see what
 root will apply; without root, a note on standard error reminds you of it. `sudo` usually clears environment variables.
-The `local.conf` that used to sit next to the script is no longer read (a warning
-gives the new path). For tests only: `ACMEFRAG_SYSTEM_CONF` and
-`ACMEFRAG_USER_CONF` replace the two paths, `ACMEFRAG_STATE_DIR` replaces the
+The `local.conf` that used to sit next to the script and the 4.x system file
+`/etc/acmefrag.conf` are no longer read (a warning gives the new path; a root cron
+that relied on the old file runs with the defaults until its settings are moved). For tests only: `ACMEFRAG_SYSTEM_CONF` and
+`ACMEFRAG_USER_CONF` replace the two paths, `ACMEFRAG_LEGACY_SYSTEM_CONF` the
+old `/etc/acmefrag.conf` checked for the warning, `ACMEFRAG_STATE_DIR` replaces the
 state directory (the trust checks still apply), `ACMEFRAG_TEST_BASH_VERSION`
 (`MAJOR MINOR`) simulates a bash version for the 4.4 minimum check.
 
@@ -405,7 +407,7 @@ state directory (the trust checks still apply), `ACMEFRAG_TEST_BASH_VERSION`
 | `ALLOW_SSD_DEFRAG` | `false` | Allow SSDs (not recommended: wear, no gain) |
 | `QOS_ENABLE` | `true` | CPU and I/O throttling |
 | `QOS_NICE` | `19` | CPU niceness (19 = lowest priority) |
-| `QOS_IO_CLASS` | `3` | I/O class: 3 = idle, 2 = best-effort, 1 = realtime |
+| `QOS_IO_CLASS` | `3` | I/O class: 3 = idle, 2 = best-effort; 1 (realtime) is refused, exit code 2 |
 | `MONITOR_ENABLE` | `true` | Real-time SMART and temperature monitor |
 | `MONITOR_INTERVAL_SEC` | `30` | Seconds between two readings (1 or more; a SMART reading costs a request to the disk or its enclosure) |
 | `SMART_BAD_SECTOR_THRESHOLD` | `50` | Reallocated sectors (SMART 5): the monitor stops the run, and defragmentation is refused, as soon as it is reached (`>=`; `0` = criterion off) |
@@ -427,7 +429,7 @@ only: no file or variable sets them.
 
 | What | Where |
 |---|---|
-| State directory `<state>` | `${XDG_STATE_HOME:-~/.local/state}/acmefrag` of the calling user (under sudo: `~/.local/state/acmefrag` in the home directory of `SUDO_USER`); `/var/log/acmefrag` (`/var/lib/acmefrag` if `/var/log` is not safe) for root without `SUDO_USER` |
+| State directory `<state>` | `${XDG_STATE_HOME:-~/.local/state}/acmefrag` of the calling user (under sudo: `~/.local/state/acmefrag` in the home directory of `SUDO_USER`); `/var/log/acmefrag` (`/var/lib/acmefrag` if `/var/log` is not safe) for root without `SUDO_USER`; also under sudo when the installation belongs to root (the sudo user's directory is then not used, see [Security](#security)) |
 | Log | `<state>/acmefrag.log` |
 | CSV reports | `REPORT_DIR`, by default `<state>/reports/` |
 | Health history | `<state>/health/<serial number>.tsv` (derived, not configurable) |
@@ -535,6 +537,9 @@ sudo make it       # integration tests (loop images, no real disk touched; IT_TM
 - **"is on the root filesystem"**: the disk is not mounted (`findmnt /srv/data`),
   or the target is a bind mount of the root. This is intended: the system disk is
   never defragmented by mistake.
+- **"/etc/acmefrag.conf is no longer read"**: the 4.x system file is ignored and
+  the run uses the defaults. Copy its `KEY=value` lines to
+  `/etc/acmefrag/acmefrag.conf` (mode `0600`), then remove the old file.
 - **"Disk type unknown"**: the kernel does not say whether the disk is rotational
   (`lsblk -o NAME,ROTA`). Use `--force-ssd` if you are sure it is a hard disk.
 - **"Refused: ... can be modified by another account"**: see

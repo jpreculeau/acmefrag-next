@@ -87,7 +87,7 @@ config_set_defaults() {
     # les ordonnanceurs BFQ/CFQ).
     QOS_ENABLE=true
     QOS_NICE=19
-    QOS_IO_CLASS=3                 # 3 = idle, 2 = best-effort
+    QOS_IO_CLASS=3                 # 3 = idle, 2 = best-effort (1, realtime, is refused / refusé)
 
     # --- Surveillance temps réel (SMART + températures) ----------------------------
     MONITOR_ENABLE=true
@@ -172,7 +172,7 @@ validate_config() {
     if is_uint "$v" && (( ${#v} > 2 || v > 19 )); then
         err "$(t err_cfg_range QOS_NICE 0 19)"; errors=$((errors + 1))
     fi
-    if is_uint "$QOS_IO_CLASS" && (( QOS_IO_CLASS < 1 || QOS_IO_CLASS > 3 )); then
+    if is_uint "$QOS_IO_CLASS" && (( QOS_IO_CLASS < 2 || QOS_IO_CLASS > 3 )); then
         err "$(t err_cfg_io_class QOS_IO_CLASS)"; errors=$((errors + 1))
     fi
     [[ "$REPORT_DIR" == / ]] || REPORT_DIR="${REPORT_DIR%/}"

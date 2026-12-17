@@ -250,6 +250,12 @@ config_load() {
     if [[ -e "${ACMEFRAG_HOME}/local.conf" ]]; then
         _config_warn "$(t warn_cfg_localconf "${ACMEFRAG_HOME}/local.conf" "${userconf:-$(config_user_file)}")"
     fi
+    # Former system file of 4.x: never read any more / Ancien fichier système 4.x : plus lu
+    # ACMEFRAG_LEGACY_SYSTEM_CONF is for tests only / sert aux tests seulement
+    f="${ACMEFRAG_LEGACY_SYSTEM_CONF:-/etc/acmefrag.conf}"
+    if [[ -e "$f" ]]; then
+        _config_warn "$(t warn_cfg_legacy_etc "$f" "${ACMEFRAG_SYSTEM_CONF:-/etc/acmefrag/acmefrag.conf}")"
+    fi
     return 0
 }
 

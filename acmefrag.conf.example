@@ -73,7 +73,7 @@
 # QOS_ENABLE=true
 # CPU niceness, 0 to 19 (19 = lowest priority). / Gentillesse CPU, 0 à 19 (19 = priorité minimale).
 # QOS_NICE=19
-# I/O class: 3 = idle, 2 = best-effort, 1 = realtime. / Classe d'E/S : 3 = idle, 2 = best-effort, 1 = temps réel.
+# I/O class: 3 = idle, 2 = best-effort (realtime is refused). / Classe d'E/S : 3 = idle, 2 = best-effort (temps réel refusé).
 # QOS_IO_CLASS=3
 
 # --- Monitor / Surveillance -------------------------------------------------

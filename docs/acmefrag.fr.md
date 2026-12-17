@@ -396,9 +396,12 @@ compte courant** : en root, le fichier utilisateur peut être ignoré (non fiabl
 `/etc/acmefrag/acmefrag.conf` (mode `0600`) n'est lisible que par root. Lancez
 `sudo acmefrag --print-config` pour voir ce que root appliquera ; hors root, une note
 sur la sortie d'erreur le rappelle. `sudo` efface en
-général les variables d'environnement. L'ancien `local.conf` voisin du script n'est
-plus lu (un avertissement indique le nouveau chemin). Pour les tests uniquement :
-`ACMEFRAG_SYSTEM_CONF` et `ACMEFRAG_USER_CONF` remplacent les deux chemins,
+général les variables d'environnement. L'ancien `local.conf` voisin du script et l'ancien fichier système 4.x
+`/etc/acmefrag.conf` ne sont plus lus (un avertissement indique le nouveau chemin ;
+un cron root qui s'appuyait sur l'ancien fichier tourne avec les défauts tant que
+ses réglages ne sont pas déplacés). Pour les tests uniquement :
+`ACMEFRAG_SYSTEM_CONF` et `ACMEFRAG_USER_CONF` remplacent les deux chemins, `ACMEFRAG_LEGACY_SYSTEM_CONF` l'ancien
+`/etc/acmefrag.conf` contrôlé pour l'avertissement,
 `ACMEFRAG_STATE_DIR` le dossier d'état (les contrôles de confiance s'y appliquent
 quand même), `ACMEFRAG_TEST_BASH_VERSION` (« MAJEUR MINEUR ») simule une version de
 bash pour le contrôle de la 4.4 minimale.
@@ -419,7 +422,7 @@ bash pour le contrôle de la 4.4 minimale.
 | `ALLOW_SSD_DEFRAG` | `false` | Autorise les SSD (déconseillé : usure, aucun gain) |
 | `QOS_ENABLE` | `true` | Bridage CPU et E/S |
 | `QOS_NICE` | `19` | Gentillesse CPU (19 = priorité minimale) |
-| `QOS_IO_CLASS` | `3` | Classe d'E/S : 3 = idle, 2 = best-effort, 1 = temps réel |
+| `QOS_IO_CLASS` | `3` | Classe d'E/S : 3 = idle, 2 = best-effort ; 1 (temps réel) est refusé, code 2 |
 | `MONITOR_ENABLE` | `true` | Surveillance temps réel SMART et températures |
 | `MONITOR_INTERVAL_SEC` | `30` | Secondes entre deux relevés (1 ou plus ; un relevé SMART coûte une requête au disque ou à son boîtier) |
 | `SMART_BAD_SECTOR_THRESHOLD` | `50` | Secteurs réalloués (SMART 5) : dès qu'il est atteint (`>=`), la surveillance arrête le passage et la défragmentation est refusée (`0` = critère désactivé) |
@@ -441,7 +444,7 @@ que sur la ligne de commande : aucun fichier ni variable ne les règle.
 
 | Quoi | Où |
 |---|---|
-| Dossier d'état `<état>` | `${XDG_STATE_HOME:-~/.local/state}/acmefrag` de l'utilisateur appelant (sous sudo : `~/.local/state/acmefrag` du dossier personnel de `SUDO_USER`) ; `/var/log/acmefrag` (`/var/lib/acmefrag` si `/var/log` n'est pas sûr) pour root sans `SUDO_USER` |
+| Dossier d'état `<état>` | `${XDG_STATE_HOME:-~/.local/state}/acmefrag` de l'utilisateur appelant (sous sudo : `~/.local/state/acmefrag` du dossier personnel de `SUDO_USER`) ; `/var/log/acmefrag` (`/var/lib/acmefrag` si `/var/log` n'est pas sûr) pour root sans `SUDO_USER` ; aussi sous sudo quand l'installation appartient à root (le dossier de l'utilisateur sudo n'est alors pas utilisé, voir [Sécurité](#sécurité)) |
 | Journal | `<état>/acmefrag.log` |
 | Rapports CSV | `REPORT_DIR`, par défaut `<état>/reports/` |
 | Historique santé | `<état>/health/<numéro de série>.tsv` (dérivé, non réglable) |
@@ -551,6 +554,9 @@ sudo make it       # tests d'intégration (images loop, aucun disque réel touch
 - **« est sur le système de fichiers racine »** : le disque n'est pas monté
   (`findmnt /srv/data`), ou la cible est un bind mount de la racine. C'est voulu : on
   ne défragmente pas le disque système par erreur.
+- **« /etc/acmefrag.conf n'est plus lu »** : l'ancien fichier système 4.x est
+  ignoré et le passage utilise les défauts. Copiez ses lignes `CLE=valeur` dans
+  `/etc/acmefrag/acmefrag.conf` (mode `0600`), puis supprimez l'ancien fichier.
 - **« Type de disque indéterminé »** : le noyau ne dit pas si le disque est rotatif
   (`lsblk -o NAME,ROTA`). `--force-ssd` si vous êtes sûr qu'il s'agit d'un disque dur.
 - **« Refus : … est modifiable par un autre compte »** : voir
