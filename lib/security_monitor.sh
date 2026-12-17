@@ -57,13 +57,15 @@ _monitor_summary() {
 # Boucle de surveillance (exécutée en arrière-plan)
 _monitor_loop() {
     local dev="$1" args="$2" smart="$3" parent="$4"
-    local initial_bad="NA" bad temp sys drift alerts last_alerts="" reading rc missed=0
-    # Ne pas hériter du verrou : un `sleep` orphelin le garderait après la fin du script
+    local initial_bad="NA" bad temp sys drift alerts last_alerts="" reading rc missed=0 sleeper=""
+    # Ne pas hériter du verrou ni du fd du bilan JSON : un `sleep` orphelin les garderait
+    # après la fin du script (un tube ou un cron attendrait l'intervalle entier)
     if [[ -n "${LOCK_FD:-}" ]]; then exec {LOCK_FD}>&-; fi
+    if [[ "${JSON_FD:-}" =~ ^[0-9]+$ ]] && (( JSON_FD > 2 )); then exec {JSON_FD}>&-; fi
     # Un smartctl muet : un seul WARN au journal et un seul avertissement affiché par
     # exécution (le premier délai dépassé) ; ensuite RWT_QUIET=true et on ne fait que
     # compter, le bilan est écrit à la fin (arrêt par SIGTERM compris).
-    trap '_monitor_summary "$missed"; exit "$EXIT_OK"' TERM
+    trap '[[ -z "$sleeper" ]] || kill "$sleeper" 2>/dev/null; _monitor_summary "$missed"; exit "$EXIT_OK"' TERM
     if [[ "$smart" == true ]]; then
         rc=0; reading=$(_smart_read "$dev" "$args") || rc=$?
         read -r initial_bad _ <<< "$reading"
@@ -103,7 +105,10 @@ _monitor_loop() {
             is_true "$AUTO_STOP_ON_ALERT" && printf '%s\n' "$alerts" > "$MONITOR_DIR/stop"
         fi
         last_alerts="$alerts"
-        sleep "$MONITOR_INTERVAL_SEC" & wait $! || true
+        # Sortie et erreur du sommeil détachées : jamais le tube du parent
+        sleep "$MONITOR_INTERVAL_SEC" >/dev/null 2>&1 & sleeper=$!
+        wait "$sleeper" || true
+        sleeper=""
     done
     _monitor_summary "$missed"
 }

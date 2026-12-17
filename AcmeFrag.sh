@@ -117,9 +117,12 @@ _getent() { timeout --kill-after=5 10 getent "$@"; }
 # ne l'a pour groupe principal (un groupe partagé comme « users » ne l'est pas).
 # Sans getent, ou si la liste des comptes est illisible : groupe refusé.
 _private_group() {
-    local members others
+    local entry members others
     command -v getent >/dev/null 2>&1 || return 1
-    members=$(_getent group "$1" 2>/dev/null | cut -d: -f4)
+    # Annuaire muet ou groupe inconnu (délai, code 124 ; gid absent, code 2) : refusé,
+    # jamais « sans membre » : root ne doit pas faire confiance sur un silence.
+    entry=$(_getent group "$1" 2>/dev/null) || return 1
+    members=$(cut -d: -f4 <<< "$entry")
     others=$(_getent passwd 2>/dev/null | awk -F: -v g="$1" -v u="$2" '$4 == g && $3 != u { n++ } END { print n + 0 }') \
         || return 1                                        # pipefail : échec de getent
     [[ -z "$members" && "$others" == 0 ]]
@@ -407,11 +410,20 @@ ensure_root() {
 # sauterait le bridage). Le bandeau, lui, ne se fie pas à ce marqueur : qos_describe
 # lit les valeurs réellement en vigueur.
 apply_qos() {
-    is_true "$QOS_ENABLE" || return 0
-    [[ -z "$CLI_QOS_APPLIED" ]] || return 0
+    # Pas de relance : ce processus est le dernier, il affiche les avertissements en tampon
+    if ! is_true "$QOS_ENABLE" || [[ -n "$CLI_QOS_APPLIED" ]]; then
+        config_flush_warnings; CONFIG_QUIET=""
+        return 0
+    fi
     local -a prio=(nice -n "$QOS_NICE")
     command -v ionice >/dev/null 2>&1 && prio+=(ionice -c "$QOS_IO_CLASS")
     exec "${prio[@]}" "$ACMEFRAG_SELF" --qos-applied "$@"
+}
+
+# nice $1 en vigueur au moins égal à QOS_NICE ? `nice -n` ajoute à celui du parent
+# (un service déjà à Nice=5 donne 15 pour QOS_NICE=10) : on compare au résultat réel.
+_nice_enough() {
+    is_uint "$1" && (( $1 >= QOS_NICE ))
 }
 
 # Texte du bandeau : le bridage tel qu'il est vraiment (nice du processus et classe
@@ -425,13 +437,13 @@ qos_describe() {
         case "$io" in
             idle*) cls=3 ;; best-effort*) cls=2 ;; realtime*) cls=1 ;;
         esac
-        if [[ "$cur" == "$QOS_NICE" && "$cls" == "$QOS_IO_CLASS" ]]; then
-            t qos_on "$QOS_NICE" "$QOS_IO_CLASS"
+        if _nice_enough "$cur" && [[ "$cls" == "$QOS_IO_CLASS" ]]; then
+            t qos_on "$cur" "$QOS_IO_CLASS"
         else
             t qos_not_applied "${cur:-?}" "${cls:-?}"
         fi
-    elif [[ "$cur" == "$QOS_NICE" ]]; then
-        t qos_on_cpu "$QOS_NICE"
+    elif _nice_enough "$cur"; then
+        t qos_on_cpu "$cur"
     else
         t qos_not_applied "${cur:-?}" "-"
     fi
@@ -633,7 +645,9 @@ main() {
     # Avertissements une seule fois : pas avant la relance par sudo
     # (jamais héritée de l'environnement : remise à zéro puis décision)
     CONFIG_QUIET=""; export -n CONFIG_QUIET
-    if [[ -z "$CLI_PRINT_CONFIG" ]] && ! is_root; then
+    # Tampon tant qu'une relance est possible : par sudo (hors root) ou par nice/ionice
+    # (root, sans le marqueur --qos-applied). Seul le dernier processus affiche.
+    if [[ -z "$CLI_PRINT_CONFIG" ]] && { ! is_root || [[ -z "$CLI_QOS_APPLIED" ]]; }; then
         CONFIG_QUIET=1
         trap config_flush_warnings EXIT   # sortie avant la relance : tampon affiché
     fi

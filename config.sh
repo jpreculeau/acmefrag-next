@@ -168,6 +168,10 @@ validate_config() {
     if is_uint "$SMART_GUARD_DAYS" && (( SMART_GUARD_DAYS < 1 || SMART_GUARD_DAYS > 3650 )); then
         err "$(t err_cfg_range SMART_GUARD_DAYS 1 3650)"; errors=$((errors + 1))
     fi
+    v="$QOS_NICE"
+    if is_uint "$v" && (( ${#v} > 2 || v > 19 )); then
+        err "$(t err_cfg_range QOS_NICE 0 19)"; errors=$((errors + 1))
+    fi
     if is_uint "$QOS_IO_CLASS" && (( QOS_IO_CLASS < 1 || QOS_IO_CLASS > 3 )); then
         err "$(t err_cfg_io_class QOS_IO_CLASS)"; errors=$((errors + 1))
     fi

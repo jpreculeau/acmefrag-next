@@ -177,7 +177,10 @@ First release of this repository. See the [README](README.md) and the
 - The relaunch under `nice` / `ionice` is marked by an internal `--qos-applied`
   argument; the `ACMEFRAG_QOS_APPLIED` environment variable is no longer read, so
   an exported variable cannot skip the throttling. The `-v` banner reports the
-  `nice` value and I/O class actually in force (or "not applied").
+  `nice` value and I/O class actually in force (or "not applied"); a parent that
+  already runs with a `nice` value is not reported as "not applied" when the
+  resulting value is at least `QOS_NICE`.
+- `QOS_NICE` must be between 0 and 19 (invalid values exit with code 2).
 - Configuration messages follow the console rules: the `!` mark (no emoji), hidden
   by `-q` unless they concern safety (an untrusted file that was ignored), and
   written to the log once it is open. Falling back to the system state directory
@@ -207,6 +210,8 @@ First release of this repository. See the [README](README.md) and the
 - Root without `SUDO_USER` writes to `/var/log/acmefrag` only if `/var/log` is safe
   (not writable by a non-root group, no symbolic link), otherwise to
   `/var/lib/acmefrag`; the same system directory is the fallback of the sudo case.
+- When the directory lookup for a group fails or times out, that group is no
+  longer treated as private to the account: files writable by it stay untrusted.
 
 ### Fixed
 
@@ -224,3 +229,8 @@ First release of this repository. See the [README](README.md) and the
   was defragmented. The walk now uses `-ignore_readdir_race` where `find`
   supports it, and any other non-zero exit of `find` is one warning (console and
   log) instead of an abort.
+- Run as root, the configuration warnings are printed once: the relaunch under
+  `nice` / `ionice` no longer repeats them.
+- The background monitor no longer keeps standard output (or the JSON summary
+  descriptor) open for up to `MONITOR_INTERVAL_SEC` seconds after the run ends:
+  `acmefrag --format json | jq` and cron return as soon as the run does.

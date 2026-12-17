@@ -2246,6 +2246,55 @@ check "CI : permissions: contents: read" bash -c "grep -qE '^permissions:' '$ROO
 check "resolve_target : findmnt sans réponse sur DEFAULT_TARGET -> code 10" bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; CLI_TARGET=''; DEFAULT_TARGET='$FW'; fs_devno() { echo ''; }; (resolve_target auto) >/dev/null 2>&1; [[ \$? -eq 10 ]]"
 
 
+# --- m1 : en root, les avertissements de configuration sortent une seule fois (le relancement
+#     sous nice/ionice ne les répète pas). is_root est bouchonné ; nice note ses appels et n'exécute rien.
+M1="$FW/m1"; mkdir -p "$M1/bin" "$M1/etat"
+printf '#!/usr/bin/env bash\nprintf "nice %%s\\n" "$*" >> "%s"\nexit 0\n' "$M1/appels" > "$M1/bin/nice"
+chmod +x "$M1/bin/nice"
+printf 'INCONNUE=1\n' > "$M1/inconnue.conf"
+m1_main() {   # arguments de main ; stderr seul est rendu ; le premier point après apply_qos met fin au processus
+    : > "$M1/appels"
+    # shellcheck disable=SC2069  # stderr seul, voulu
+    bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e
+        load_modules() { config_set_defaults; }
+        is_root() { return 0; }; ensure_root() { :; }; check_dependencies() { :; }
+        json_stdout_begin() { exit 0; }
+        export PATH='$M1/bin':\$PATH ACMEFRAG_STATE_DIR='$M1/etat'
+        main \"\$@\"" _ "$@" 2>&1 >/dev/null
+}
+check "m1 root : avant le relancement, aucun avertissement de configuration n'est affiché" eq "$(m1_main --config "$M1/inconnue.conf" /x | grep -c '^! ')" 0
+check "m1 root : le relancement sous nice a bien lieu (cas de test valide)" grep -q -- '--qos-applied' "$M1/appels"
+check "m1 root : processus relancé (--qos-applied) : l'avertissement sort une fois" eq "$(m1_main --qos-applied --config "$M1/inconnue.conf" /x | grep -c '^! ')" 1
+check "m1 root : QoS désactivée (pas de relancement) : l'avertissement sort une fois" eq "$(m1_main --no-qos --config "$M1/inconnue.conf" /x | grep -c '^! ')" 1
+
+# --- m2 : annuaire muet pour « group » (délai ou erreur) : groupe jamais jugé privé
+M2="$FW/m2"; mkdir -p "$M2/bin"
+# shellcheck disable=SC2016  # développé par le faux outil
+printf '#!/usr/bin/env bash\ncase "$1" in group) exit "${FAKE_GROUP_RC:-0}" ;; passwd) echo "u:x:1000:1000::/home/u:/bin/sh" ;; esac\n' > "$M2/bin/getent"
+chmod +x "$M2/bin/getent"
+m2_private() { FAKE_GROUP_RC="${1:-0}" bash -c "source '$ROOT/AcmeFrag.sh'; set +e; PATH='$M2/bin':\$PATH; _private_group 1000 1000"; }
+check "m2 getent group expire (124) : groupe non privé" not m2_private 124
+check "m2 getent group : gid inconnu (2) : groupe non privé" not m2_private 2
+# shellcheck disable=SC2016  # développé par le faux outil
+printf '#!/usr/bin/env bash\ncase "$1" in group) echo "g:x:1000:" ;; passwd) echo "u:x:1000:1000::/home/u:/bin/sh" ;; esac\n' > "$M2/bin/getent"
+check "m2 annuaire complet, groupe sans autre membre : groupe privé (inchangé)" m2_private 0
+
+# --- m3 : la surveillance ne garde ni stdout ni le fd du bilan JSON ouverts après son arrêt
+M3="$FW/m3"; mkdir -p "$M3"
+m3_start=$SECONDS
+bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; MONITOR_DIR=\$(mktemp -d '$M3/mon.XXXXXX'); MONITOR_INTERVAL_SEC=20
+    exec {JSON_FD}>&1
+    _monitor_loop none '' false \$\$ & p=\$!; sleep 1; kill \$p; wait \$p" 2>/dev/null | cat > /dev/null
+check "m3 surveillance arrêtée : la sortie standard se ferme tout de suite (pas d'attente de l'intervalle)" test $((SECONDS - m3_start)) -lt 5
+
+# --- m7 : bornes de QOS_NICE et bandeau fidèle quand le parent a déjà un nice
+check "m7 QOS_NICE > 19 refusé (code d'usage)" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; QOS_NICE=20; ! validate_config 2>/dev/null"
+check "m7 QOS_NICE démesuré refusé sans débordement" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; QOS_NICE=99999999999999999999; ! validate_config 2>/dev/null"
+check "m7 QOS_NICE 0 et 19 acceptés" bash -c "source '$ROOT/lib/common.sh'; ACMEFRAG_HOME='$ROOT'; source '$ROOT/config.sh'; config_set_defaults; QOS_NICE=0; validate_config && QOS_NICE=19 && validate_config"
+qos_text_n() { bash -c "source '$ROOT/AcmeFrag.sh'; load_modules; set +e; PATH='$QZ/bin':\$PATH; QOS_ENABLE=true QOS_NICE=$1 QOS_IO_CLASS=3; qos_describe"; }
+check "m7 bandeau : parent déjà à nice 5, QOS_NICE=10 -> nice 15 : appliqué, valeur réelle" eq "$(FAKE_NICE=15 FAKE_IONICE=idle qos_text_n 10)" "nice 15 + ionice -c3"
+check "m7 bandeau : nice réel inférieur au demandé -> non appliqué" eq "$(FAKE_NICE=5 FAKE_IONICE=idle qos_text_n 10)" "non appliquée (nice 5, classe d'E/S 3)"
+
 echo "isolation"
 check "aucun appel à sudo pendant les tests" eq "$(cat "$SUDO_LOG")" ""
 
