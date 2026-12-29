@@ -372,7 +372,7 @@ EOF
 chmod +x "$FAKE_BIN/smartctl"
 PATH_SANS_FAUX="$PATH"
 export PATH="$FAKE_BIN:$PATH" FAKE_SMART_LOG="$FAKE_BIN/appels"
-# shellcheck disable=SC2317  # appelée indirectement par le code testé
+# shellcheck disable=SC2317,SC2329  # appelée indirectement par le code testé
 disk_device() { echo /dev/fake; }     # pas de vrai disque dans les tests
 HIST="$STATE_DIR/health/TEST123.tsv"
 # Sortie dérivée de la fixture : smart_out 's/motif/remplacement/' ...
@@ -589,7 +589,7 @@ rm -rf "$REPORT_DIR"
 echo "garde-fous disque (montages et périphériques simulés)"
 # shellcheck source=../lib/common.sh
 source "$ROOT/lib/common.sh" 2>/dev/null   # restaure disk_device (readonly : erreurs ignorées)
-# shellcheck disable=SC2317  # fonctions appelées indirectement par le code testé
+# shellcheck disable=SC2317,SC2329  # fonctions appelées indirectement par le code testé
 {
 findmnt() {
     local champ="" chemin="" a
@@ -681,7 +681,7 @@ check "chemin en « .. » : outil jamais lancé" eq "$(cat "$DF/appels")" ""
 DRY_RUN=true defrag "$DF/cible/vieux.bin"
 check "dry-run : outil jamais lancé" eq "$(cat "$DF/appels")" ""
 check "dry-run : compté simulé" eq "$STAT_SIMULATED" 1
-# shellcheck disable=SC2317  # appelée par defrag_file
+# shellcheck disable=SC2317,SC2329  # appelée par defrag_file
 fs_avail_bytes() { echo 0; }
 defrag "$DF/cible/vieux.bin"
 check "espace libre insuffisant : outil jamais lancé" eq "$(cat "$DF/appels")" ""
@@ -850,7 +850,7 @@ check "fichier en cours : arrêt expliqué" grep -q "surveillance" "$SV/sortie"
 rm -f "$SV/mon/stop"; STOPPED_BY_MONITOR=false
 ( sleep 1; echo "DISK_TEMP:61C" > "$SV/mon/stop" ) &
 debut=$SECONDS
-# shellcheck disable=SC2317  # appelée par defrag_global_xfs
+# shellcheck disable=SC2317,SC2329  # appelée par defrag_global_xfs
 fs_source() { echo /dev/faux; }
 PATH="$SV/bin:$PATH" defrag_global_xfs "$SV/cible" > "$SV/sortie" 2>&1
 # shellcheck source=../lib/common.sh
@@ -982,7 +982,7 @@ echo "espace libre"
 XDB="$ROOT/.faux-xfs-db"; mkdir -p "$XDB"     # xfs_db passe par `timeout` : un programme, pas une fonction
 # shellcheck disable=SC2016  # développé par le faux outil
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$FAUX_XFS_DB"\n' > "$XDB/xfs_db"; chmod +x "$XDB/xfs_db"
-# shellcheck disable=SC2317  # bouchons appelés indirectement
+# shellcheck disable=SC2317,SC2329  # bouchons appelés indirectement
 free_avg_mo() (  # $1 = extents libres, $2 = blocs libres, $3 = moyenne affichée
     FAUX_XFS_DB=$(printf 'total free extents %s\ntotal free blocks %s\naverage free extent size %s' "$@"); export FAUX_XFS_DB
     PATH="$XDB:$PATH"
@@ -1298,7 +1298,7 @@ chmod +x "$OC/bin/filefrag" "$OC/bin/xfs_fsr"
 # Chaîne scan + classement + résumé + défragmentation simulée, à la verbosité $1 (stdout puis stderr fusionnés)
 cons_pipeline() {
     ( VERBOSITY="$1"; DRY_RUN="${2:-true}" MIN_FILE_AGE_MIN=0 INTEL_THRESHOLD_MO=4096
-      # shellcheck disable=SC2317  # appelée par process_csv_rows
+      # shellcheck disable=SC2317,SC2329  # appelée par process_csv_rows
       fs_type() { echo xfs; }; PATH="$OC/bin:$PATH"
       LOG_OK=false; STAT_OK=0 STAT_ALREADY=0 STAT_SKIPPED=0 STAT_FAILED=0 STAT_SIMULATED=0
       csvc="$OC/c.csv"
@@ -1661,7 +1661,7 @@ echo "correctifs de revue (tour 1)"
 # I1 + m4 : noms de fichier et de dossier hostiles neutralisés à l'écran, en -v
 EV="$OC/scanE"$'\e'"[2J"; mkdir -p "$EV"; printf 'x' > "$EV/x"$'\e'"[31m.bin"; touch -d '2 days ago' "$EV"/*.bin
 ev_out=$( ( VERBOSITY=2 DRY_RUN=true MIN_FILE_AGE_MIN=0 INTEL_THRESHOLD_MO=4096; LOG_OK=false
-    # shellcheck disable=SC2317  # appelée par process_csv_rows
+    # shellcheck disable=SC2317,SC2329  # appelée par process_csv_rows
     fs_type() { echo xfs; }; PATH="$OC/bin:$PATH"; STAT_SIMULATED=0
     scan_filesystem "$EV" "$OC/e.csv"; display_top "$OC/e.csv" 5; process_csv_rows 5 2 "$OC/e.csv" "$EV" ) 2>&1 )
 check "écran : aucune séquence de terminal d'un nom hostile en -v (simulation, scan, TOP)" not grep -q $'\e' <<< "$ev_out"
@@ -1691,14 +1691,14 @@ mkdir -p "$OC/spy"; for o in tr basename cut; do
     printf '#!/usr/bin/env bash\necho "$*" >> %q\nexec /usr/bin/%s "$@"\n' "$OC/spy/$o.n" "$o" > "$OC/spy/$o"; chmod +x "$OC/spy/$o"; : > "$OC/spy/$o.n"
 done
 ( VERBOSITY=2 DRY_RUN=true MIN_FILE_AGE_MIN=0 INTEL_THRESHOLD_MO=4096; LOG_OK=false
-  # shellcheck disable=SC2317  # appelée par process_csv_rows
+  # shellcheck disable=SC2317,SC2329  # appelée par process_csv_rows
   fs_type() { echo xfs; }; PATH="$OC/spy:$PATH"; STAT_SIMULATED=0
   display_top "$OC/c.csv" 50; process_csv_rows 50 2 "$OC/c.csv" "$OC/scan" ) >/dev/null 2>&1
 check "I4 : TOP et simulation de 50 fichiers sans basename" eq "$(wc -l < "$OC/spy/basename.n")" 0
 printf '#!/usr/bin/env bash\nexit 0\n' > "$OC/bin/xfs_fsr"; chmod +x "$OC/bin/xfs_fsr"
 : > "$OC/spy/cut.n"
 ( VERBOSITY=1 DRY_RUN=false MIN_FILE_AGE_MIN=0; LOG_OK=false
-  # shellcheck disable=SC2317  # appelée par process_csv_rows
+  # shellcheck disable=SC2317,SC2329  # appelée par process_csv_rows
   fs_type() { echo xfs; }; PATH="$OC/spy:$PATH"; STAT_OK=0 STAT_ALREADY=0 STAT_FAILED=0
   process_csv_rows 5 2 "$OC/c.csv" "$OC/scan" ) >/dev/null 2>&1
 check "I4 : défragmentation réussie sans cut -c (raison sans fork)" eq "$(grep -c -- '^-c' "$OC/spy/cut.n")" 0
